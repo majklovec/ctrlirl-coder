@@ -1,3 +1,10 @@
+# [1.5.0](https://github.com/majklovec/ctrlirl-coder/compare/v1.4.0...v1.5.0) (2026-11-29)
+
+
+### Features
+
+* **api:** add /srtla JSON snapshot ([224a796](https://github.com/majklovec/ctrlirl-coder/commit/224a79611ebbdfda3fc569e79db68ed0d464aa29))
+
 # [1.4.0](https://github.com/majklovec/ctrlirl-coder/compare/v1.3.9...v1.4.0) (2026-11-29)
 
 
