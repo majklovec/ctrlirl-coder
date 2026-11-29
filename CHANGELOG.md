@@ -1,3 +1,10 @@
+# [1.4.0](https://github.com/majklovec/ctrlirl-coder/compare/v1.3.9...v1.4.0) (2026-11-29)
+
+
+### Features
+
+* add A/V delay and unmanaged bitrate ([7b8ae95](https://github.com/majklovec/ctrlirl-coder/commit/7b8ae9597267a7636cf84a4e312bd07e3f34a0af))
+
 ## [1.3.9](https://github.com/majklovec/ctrlirl-coder/compare/v1.3.8...v1.3.9) (2026-11-28)
 
 
