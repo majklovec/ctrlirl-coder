@@ -42,7 +42,7 @@ recorded deviations.
 - **Runtime remote control.** JSON-RPC 2.0 over a shared HTTP API
   (`--api-addr`, `POST /rpc`): change layer parameters, add/remove layers,
   add/remove/update filters, and switch/save scenes live, with validation +
-  rollback (see `RPC.md`). The same listener also serves `/metrics`.
+  rollback (see `RPC.md`). The same listener also serves `/metrics` and `/srtla`.
 - **Pure-Go core, cgo GStreamer + SRT pipeline.** Config parsing, the
   balancers, the scene diff engine, and the SRTLA aggregator are GStreamer-free
   and fully unit-tested. The pipeline packages (`internal/{gstpull,gstutil,layer,compositor}`)
@@ -431,9 +431,9 @@ GStreamer 1.28's `gst_bin_add` breaks pad links made before insertion
 
 ## Remote control + metrics (shared HTTP API)
 
-The runtime exposes one **HTTP** listener that carries both
-the **JSON-RPC 2.0** control API (`POST /rpc`) and the **`/metrics`**
-endpoint (`GET /metrics`) on the same address. Start it with `--api-addr
+The runtime exposes one **HTTP** listener that carries the **JSON-RPC 2.0**
+control API (`POST /rpc`), the **`/metrics`** endpoint (`GET /metrics`), and
+the **`/srtla`** JSON snapshot (`GET /srtla`) on the same address. Start it with `--api-addr
 127.0.0.1:8899` or `[control] addr` in the config.
 
 Methods: `system.ping` / `system.status`; `scene.get` / `scene.names` /
@@ -455,8 +455,16 @@ in the **Prometheus text exposition format** (`# TYPE` + `name value`
 lines, gauge/counter types) — scrapeable by Prometheus. The same sink
 statistics are also logged as a structured `sink stats` line every 5 s.
 
+`/srtla` returns the SRTLA aggregator state as JSON for dashboards: `mode`,
+`active_conns`, `has_connected`, `failover`, and `uplinks[]` with `id`, `ip`
+(local source address), `rtt_ms`, `in_flight`, `window`, `weight`,
+`established`, `timed_out`, `nak_burst`, `last_activity_ms`, and
+`bitrate_bps` (smoothed send rate over that uplink, bytes/s). It answers 404
+when the sink is not `srtla`.
+
 ```sh
 curl -s 127.0.0.1:8899/metrics
+curl -s 127.0.0.1:8899/srtla
 curl -s -X POST 127.0.0.1:8899/rpc \
      -H 'Content-Type: application/json' \
      -d '{"jsonrpc":"2.0","id":1,"method":"system.status"}'

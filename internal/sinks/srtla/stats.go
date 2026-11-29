@@ -44,27 +44,29 @@ func (m *meter) init(now time.Time) {
 	m.mu.Unlock()
 }
 
-// UplinkStat is one uplink's telemetry snapshot (metrics surface).
+// UplinkStat is one uplink's telemetry snapshot (/metrics and /srtla).
 type UplinkStat struct {
-	ID             int
-	IP             string
-	RTTMs          float64
-	InFlight       int
-	Window         int
-	Weight         float64
-	Established    bool
-	NAKBurst       int32
-	LastActivityMs float64 // ms since last activity (0 = never active)
+	ID             int     `json:"id"`
+	IP             string  `json:"ip"`
+	RTTMs          float64 `json:"rtt_ms"`
+	InFlight       int     `json:"in_flight"`
+	Window         int     `json:"window"`
+	Weight         float64 `json:"weight"`
+	Established    bool    `json:"established"`
+	TimedOut       bool    `json:"timed_out"`
+	NAKBurst       int32   `json:"nak_burst"`
+	LastActivityMs float64 `json:"last_activity_ms"` // ms since last activity (0 = never active)
+	BitrateBps     float64 `json:"bitrate_bps"`      // smoothed send rate, bytes/s
 }
 
 // Detailed is the SRTLA-specific telemetry beyond the shared sinks.Stats the
-// balancer consumes. It is the /metrics surface for the aggregator.
+// balancer consumes. It is the /metrics and /srtla surface for the aggregator.
 type Detailed struct {
-	Mode         string
-	Uplinks      []UplinkStat
-	ActiveConns  int
-	HasConnected bool
-	Failover     bool
+	Mode         string       `json:"mode"`
+	Uplinks      []UplinkStat `json:"uplinks"`
+	ActiveConns  int          `json:"active_conns"`
+	HasConnected bool         `json:"has_connected"`
+	Failover     bool         `json:"failover"`
 }
 
 // DetailedProvider is implemented by sinks that expose SRTLA-specific
@@ -99,8 +101,10 @@ func (s *Sender) Detailed() Detailed {
 			Window:         int(ti.Window),
 			Weight:         u.Weight(),
 			Established:    u.Established(),
+			TimedOut:       u.TimedOut(),
 			NAKBurst:       u.NAKBurst(),
 			LastActivityMs: age,
+			BitrateBps:     u.SendRate(now),
 		})
 	}
 	return out

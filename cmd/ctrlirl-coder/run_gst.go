@@ -253,8 +253,8 @@ func startDataPath(cp *compositor.CompositorPipeline, cfg *config.Config) (sinks
 }
 
 // startAPI starts the shared HTTP API server: the JSON-RPC 2.0 control
-// endpoint (POST /rpc) and the /metrics endpoint (GET, Prometheus text
-// exposition format) under one listener — the --api-addr flag wins over
+// endpoint (POST /rpc), the /metrics endpoint (GET, Prometheus text
+// exposition format), and the /srtla JSON snapshot under one listener — the --api-addr flag wins over
 // [control] addr. Returns a nil server when no address is configured.
 func (a *app) startAPI(ctx context.Context) (*server.Server, error) {
 	addr := a.cfg.Load().Control.Addr
@@ -267,6 +267,7 @@ func (a *app) startAPI(ctx context.Context) (*server.Server, error) {
 	srv, err := server.New(server.Config{Addr: addr}, map[string]http.Handler{
 		"/rpc":     rpc.NewServer(a.rpc),
 		"/metrics": metrics.Handler(a.metricPoints),
+		"/srtla":   srtlaHandler(a.srtlaSnapshot),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("api: %w", err)

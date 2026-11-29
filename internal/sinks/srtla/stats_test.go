@@ -1,6 +1,8 @@
 package srtla
 
 import (
+	"encoding/json"
+	"net"
 	"testing"
 	"time"
 )
@@ -106,5 +108,70 @@ func TestDetailedSnapshot(t *testing.T) {
 	}
 	if d.ActiveConns != 0 || d.HasConnected || d.Failover {
 		t.Fatalf("sender flags = %+v, want all zero/unconnected", d)
+	}
+}
+
+func TestDetailedPerUplinkBitrate(t *testing.T) {
+	rx, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer rx.Close()
+
+	fc := &fakeClock{t: time.Unix(1_000_000, 0)}
+	cfg := testCfg()
+	cfg.UplinkIPs = []string{"127.0.0.1", "127.0.0.1"}
+	s, err := New(cfg, nil, fc.Now)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if err := connectUplinks(s.uplinks, rx.LocalAddr().(*net.UDPAddr)); err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	defer closeUplinks(s.uplinks)
+	for range 4 {
+		if err := s.uplinks[0].Send(make([]byte, 1000)); err != nil {
+			t.Fatalf("send: %v", err)
+		}
+	}
+	fc.t = fc.t.Add(2 * time.Second)
+
+	d := s.Detailed()
+	if got := d.Uplinks[0].BitrateBps; got != 2000 {
+		t.Fatalf("uplink[0].BitrateBps = %v, want 2000 (4000 bytes over 2 s)", got)
+	}
+	if got := d.Uplinks[1].BitrateBps; got != 0 {
+		t.Fatalf("uplink[1].BitrateBps = %v, want 0 (idle)", got)
+	}
+}
+
+func TestDetailedJSON(t *testing.T) {
+	fc := &fakeClock{t: time.Unix(1_000_000, 0)}
+	s, _ := New(testCfg(), nil, fc.Now)
+	s.uplinks[0].RegDone()
+	raw, err := json.Marshal(s.Detailed())
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var got struct {
+		Mode         string           `json:"mode"`
+		ActiveConns  *int             `json:"active_conns"`
+		HasConnected *bool            `json:"has_connected"`
+		Failover     *bool            `json:"failover"`
+		Uplinks      []map[string]any `json:"uplinks"`
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if got.Mode == "" || got.ActiveConns == nil || got.HasConnected == nil || got.Failover == nil {
+		t.Fatalf("sender fields missing: %s", raw)
+	}
+	if len(got.Uplinks) != 1 {
+		t.Fatalf("uplinks = %s", raw)
+	}
+	for _, k := range []string{"id", "ip", "rtt_ms", "in_flight", "window", "weight", "established", "timed_out", "nak_burst", "last_activity_ms", "bitrate_bps"} {
+		if _, ok := got.Uplinks[0][k]; !ok {
+			t.Fatalf("uplink key %q missing: %s", k, raw)
+		}
 	}
 }

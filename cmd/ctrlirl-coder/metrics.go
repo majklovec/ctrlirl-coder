@@ -1,7 +1,9 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
+	"net/http"
 
 	"ctrlirl-coder/internal/config"
 	"ctrlirl-coder/internal/controller"
@@ -92,4 +94,32 @@ func srtlaPoints(det srtla.Detailed) []metrics.Point {
 		)
 	}
 	return pts
+}
+
+// srtlaHandler serves GET /srtla: the SRTLA aggregator snapshot (mode, sender
+// flags, and per-uplink state including the source IP and send rate) as JSON.
+// 404 when the output sink is not SRTLA.
+func srtlaHandler(snapshot func() (srtla.Detailed, bool)) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			http.Error(w, "GET only", http.StatusMethodNotAllowed)
+			return
+		}
+		det, ok := snapshot()
+		if !ok {
+			http.Error(w, "output sink is not srtla", http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(det)
+	})
+}
+
+// srtlaSnapshot reads the SRTLA telemetry of the running sink, if any.
+func (a *app) srtlaSnapshot() (srtla.Detailed, bool) {
+	d, ok := a.sink.(srtla.DetailedProvider)
+	if !ok {
+		return srtla.Detailed{}, false
+	}
+	return d.Detailed(), true
 }

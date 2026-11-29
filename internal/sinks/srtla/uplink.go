@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/netip"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -45,6 +46,9 @@ type Uplink struct {
 	dest netip.AddrPort // receiver endpoint (swapped on failover); guarded by mu
 
 	conn *net.UDPConn
+
+	sentBytes atomic.Int64 // bytes written successfully (data + control)
+	sendRate  meter        // EWMA of sentBytes, bytes/s
 
 	mu       sync.Mutex
 	ring     [pktRingSz]int32 // 0 = empty slot, else last sent data SN
@@ -103,7 +107,9 @@ func NewUplink(id int, ip string, cfg *Config, now func() time.Time) *Uplink {
 	if now == nil {
 		now = time.Now
 	}
-	return &Uplink{ID: id, IP: ip, cfg: cfg, now: now, window: WindowDef * WindowMult}
+	u := &Uplink{ID: id, IP: ip, cfg: cfg, now: now, window: WindowDef * WindowMult}
+	u.sendRate.init(now())
+	return u
 }
 
 // SetDest swaps the receiver endpoint (address failover).
@@ -202,9 +208,11 @@ func (u *Uplink) write(c *net.UDPConn, dest netip.AddrPort, b []byte, now time.T
 	if c == nil {
 		return fmt.Errorf("srtla: uplink %d (%s) not connected", u.ID, u.IP)
 	}
-	if _, err := c.WriteToUDPAddrPort(b, dest); err != nil {
+	n, err := c.WriteToUDPAddrPort(b, dest)
+	if err != nil {
 		return err
 	}
+	u.sentBytes.Add(int64(n))
 	u.markSent(now)
 	return nil
 }
@@ -445,6 +453,11 @@ func (u *Uplink) Telemetry() ConnInfo {
 		InFlight: int32(u.inFlight),
 		RTTMs:    u.rttMs,
 	}
+}
+
+// SendRate samples the smoothed send rate over this uplink, bytes/s.
+func (u *Uplink) SendRate(now time.Time) float64 {
+	return u.sendRate.Sample(now, float64(u.sentBytes.Load()))
 }
 
 // SetWeight stores the hysteresis-smoothed enhanced score.
