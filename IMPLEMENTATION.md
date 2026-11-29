@@ -276,6 +276,17 @@ peer).
 
 ## 4. Deviations & documented differences
 
+- `--unmanaged-bitrate` explicitly allows audio-only and fixed hardware
+  pipelines without a named video encoder. The appsink remains mandatory;
+  transport still runs, but the bitrate controller does not.
+- `--av-delay-ms` restores the legacy signed delay at startup. Positive values
+  shift the audio branch at `a_delay`; negative values shift the video branch
+  at `v_delay`. A pad probe shifts PTS and DTS without changing clock scheduling.
+- `venc_bps` uses the `bps` property when present (Rockchip MPP); software
+  encoders like `x264enc` still use their real `bitrate` property.
+- SIGHUP switches the active balancer when its algorithm changes and preserves
+  its running state when only tuning parameters change.
+
 1. **SRT via a Go-owned socket + terminal `appsink`, not GStreamer `srtsink`** — matches the
    original CtrlIRLCoder/belacoder design **verbatim** (they drain an `appsink` with
    `gst_app_sink_pull_sample` → `srt_send`) and re-confirmed by the operator (§2.2); supersedes

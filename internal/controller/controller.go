@@ -40,11 +40,11 @@ type Controller struct {
 	src      sinks.StatsSource
 	liveness Liveness // may be nil (no appsink → no stall gate)
 	applier  sinks.Applier
+	mu       sync.RWMutex
 	bal      balancer.Balancer
-
-	mu      sync.RWMutex
-	params  balancer.Params
-	overlay config.Overlay
+	kind     string
+	params   balancer.Params
+	overlay  config.Overlay
 
 	curBPS atomic.Int64 // current target bitrate, shared with the overlay loop
 	rttMin atomic.Int64 // float64 bits of the running minimum RTT (0 = none)
@@ -61,6 +61,7 @@ func New(src sinks.StatsSource, liveness Liveness, ap sinks.Applier, cfg *config
 		liveness: liveness,
 		applier:  ap,
 		bal:      balancer.New(cfg.General.Balancer, p),
+		kind:     cfg.General.Balancer,
 		params:   p,
 		overlay:  cfg.Overlay,
 	}
@@ -83,14 +84,26 @@ func (c *Controller) RTTRange() (min, max float64) {
 func (c *Controller) UpdateConfig(cfg *config.Config) {
 	c.mu.Lock()
 	c.params = cfg.BalancerParams(cfg.SRT.LatencyMs, 0)
+	if c.kind != cfg.General.Balancer {
+		c.kind = cfg.General.Balancer
+		c.bal = balancer.New(c.kind, c.params)
+	}
 	c.overlay = cfg.Overlay
 	c.mu.Unlock()
 }
 
-func (c *Controller) snapshot() (balancer.Params, config.Overlay) {
+func (c *Controller) snapshot() (balancer.Balancer, balancer.Params, config.Overlay) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	return c.params, c.overlay
+	return c.bal, c.params, c.overlay
+}
+
+func (c *Controller) nextBitrate(s sinks.Stats) (int, balancer.Params) {
+	bal, p, _ := c.snapshot()
+	if bal.Name() == "fixed" {
+		return p.MaxBitrate, p
+	}
+	return bal.Next(c.CurBitrate(), s, p), p
 }
 
 // Run starts both loops and blocks until ctx is cancelled, then waits for
@@ -129,8 +142,7 @@ func (c *Controller) balancerLoop(ctx context.Context) {
 				continue
 			}
 			c.trackRTT(s)
-			p, _ := c.snapshot()
-			next := c.bal.Next(c.CurBitrate(), s, p)
+			next, p := c.nextBitrate(s)
 			// Appsink stall gate: frame production through the appsink is the
 			// only signal that the encoder is alive. A stalled appsink (no
 			// frames within the threshold) wedges nothing but proves the
@@ -153,7 +165,7 @@ func (c *Controller) balancerLoop(ctx context.Context) {
 // overlayLoop renders the stats text at the configured interval
 // (default 1 Hz, spec §5.8 / §2.1).
 func (c *Controller) overlayLoop(ctx context.Context) {
-	_, ov := c.snapshot()
+	_, _, ov := c.snapshot()
 	if !ov.Enabled {
 		<-ctx.Done()
 		return
@@ -169,7 +181,7 @@ func (c *Controller) overlayLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			_, ov := c.snapshot()
+			_, _, ov := c.snapshot()
 			if !ov.Enabled {
 				continue
 			}

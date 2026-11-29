@@ -66,11 +66,34 @@ func (cp *CompositorPipeline) findEncoder(find func(string) gst.Element) {
 		if el := find(name); el != nil {
 			cp.vencEl, cp.encoderName = el, name
 			cp.bitrateUnits = sinks.EncoderUnits(name)
+			cp.bitrateProp = "bitrate"
+			if name == "venc_bps" && gstutil.HasProperty(el, "bps") {
+				cp.bitrateProp = "bps" // Rockchip MPP encoders
+			}
 			slog.Info("pipeline: encoder found", "name", name, "units", cp.bitrateUnits)
 			return
 		}
 	}
-	slog.Error("pipeline: no encoder named venc_bps or venc_kbps; adaptive bitrate disabled")
+	slog.Info("pipeline: no encoder named venc_bps or venc_kbps; bitrate unmanaged")
+}
+
+// SetAVDelay adds a timestamp offset to one branch before the pipeline starts.
+func (cp *CompositorPipeline) SetAVDelay(ms int) error {
+	if ms == 0 {
+		return nil
+	}
+	name := "a_delay"
+	if ms < 0 {
+		name, ms = "v_delay", -ms
+	}
+	return cp.do(func() error {
+		el := cp.pipeline.As().GetByName(name)
+		if el == nil {
+			slog.Warn("pipeline: A/V delay ignored; identity not found", "name", name)
+			return nil
+		}
+		return gstutil.OffsetTimestamps(el, uint(ms))
+	})
 }
 
 // findAppsink adopts the terminal appsink — the pipeline's terminal element,
@@ -126,7 +149,7 @@ func (cp *CompositorPipeline) HasTap() bool { return cp.tapEl != nil }
 // ends in) so the run path can attach the puller. Nil if the tap is absent.
 func (cp *CompositorPipeline) TapElement() gst.Element { return cp.tapEl }
 
-// SetBitrate sets the encoder's bitrate property in the cached units
+// SetBitrate sets the encoder's bitrate (or bps) property in the cached units
 // (bps for venc_bps, kbps for venc_kbps — spec §7.4). It is a command, so it
 // is safe to call from the controller goroutine.
 //
@@ -146,7 +169,7 @@ func (cp *CompositorPipeline) SetBitrate(bps int) error {
 		return nil
 	}
 	if err := cp.do(func() error {
-		if err := gstutil.SetNumericProperty(cp.vencEl, "bitrate", value); err != nil {
+		if err := gstutil.SetNumericProperty(cp.vencEl, cp.bitrateProp, value); err != nil {
 			return err
 		}
 		slog.Debug("encoder: bitrate set", "bps", bps, "property", value)

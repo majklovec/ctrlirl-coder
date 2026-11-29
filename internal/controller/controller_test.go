@@ -61,6 +61,27 @@ func testConfig() *config.Config {
 	return c
 }
 
+func TestReloadSwitchesBalancer(t *testing.T) {
+	cfg := testConfig()
+	c := New(nil, nil, nil, cfg)
+	initial, _, _ := c.snapshot()
+	cfg.General.MaxBitrateKbps = 2500
+	c.UpdateConfig(cfg)
+	bal, p, _ := c.snapshot()
+	if bal != initial || p.MaxBitrate != 2_500_000 {
+		t.Fatal("bitrate-only reload must retain adaptive state and update limits")
+	}
+
+	cfg.General.Balancer = "fixed"
+	c.UpdateConfig(cfg)
+	bal, _, _ = c.snapshot()
+	c.curBPS.Store(500_000)
+	next, _ := c.nextBitrate(sinks.Stats{})
+	if bal == initial || next != 2_500_000 {
+		t.Fatal("reload did not switch to fixed bitrate")
+	}
+}
+
 func runController(t *testing.T, src sinks.StatsSource, ap *fakeApplier, d time.Duration) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), d)

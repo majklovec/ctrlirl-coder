@@ -64,7 +64,7 @@ func run(o *options) error {
 	if err != nil {
 		return err
 	}
-	missing, present := pipelineContract(pipelineText)
+	missing, present := pipelineContract(pipelineText, o.unmanaged)
 	if len(missing) > 0 {
 		return fmt.Errorf("pipeline contract: missing mandatory element(s): %s", strings.Join(missing, ", "))
 	}
@@ -113,6 +113,9 @@ func run(o *options) error {
 		}
 	}()
 
+	if err := cp.SetAVDelay(o.avDelayMS); err != nil {
+		return fmt.Errorf("pipeline: %w", err)
+	}
 	if err := attachScene(cp, initial); err != nil {
 		return err
 	}
@@ -135,7 +138,9 @@ func run(o *options) error {
 		go logSinkStats(ctx, a.sink)
 	}
 
-	a.ctl = startController(ctx, a.sink, a.puller, cp, cfg)
+	if !o.unmanaged {
+		a.ctl = startController(ctx, a.sink, a.puller, cp, cfg)
+	}
 
 	// Pace the appsink drain at the adaptive target so VOD sources (HLS
 	// EXT-X-ENDLIST, local file) play at 1× wall clock instead of draining

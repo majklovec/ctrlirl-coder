@@ -5,6 +5,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -19,6 +20,8 @@ type options struct {
 	pipeline   string
 	dryRun     bool
 	apiAddr    string
+	avDelayMS  int
+	unmanaged  bool
 }
 
 func parseFlags(args []string) (*options, error) {
@@ -30,8 +33,16 @@ func parseFlags(args []string) (*options, error) {
 	fs.StringVar(&o.pipeline, "pipeline", "", "path to pipeline template file")
 	fs.BoolVar(&o.dryRun, "dry-run", false, "validate configuration and exit (no GStreamer)")
 	fs.StringVar(&o.apiAddr, "api-addr", "", "listen address for the shared HTTP API (JSON-RPC + /metrics; overrides [control] addr)")
+	fs.IntVar(&o.avDelayMS, "av-delay-ms", 0, "A/V delay in milliseconds (positive delays audio, negative delays video)")
+	fs.BoolVar(&o.unmanaged, "unmanaged-bitrate", false, "allow a pipeline without a controllable video encoder and leave bitrate unchanged")
 	if err := fs.Parse(args); err != nil {
 		return nil, err
+	}
+	if fs.NArg() != 0 {
+		return nil, fmt.Errorf("unexpected positional argument %q", fs.Arg(0))
+	}
+	if o.avDelayMS < -2000 || o.avDelayMS > 2000 {
+		return nil, fmt.Errorf("--av-delay-ms must be between -2000 and 2000")
 	}
 	return o, nil
 }
@@ -43,6 +54,8 @@ func usage() {
   --pipeline  pipeline template (gst-launch style, terminal appsink name=appsink)
   --scene     JSON scene descriptor (multi-layer compositor)
   --api-addr  listen address for the shared HTTP API (e.g. 127.0.0.1:8899)
+  --av-delay-ms         positive delays audio at a_delay, negative delays video at v_delay
+  --unmanaged-bitrate   keep the pipeline's bitrate; no named video encoder required
   --dry-run   validate config, scene and pipeline contract, then exit (pure Go)`)
 }
 
@@ -50,7 +63,7 @@ func usage() {
 // requires (spec §2). It is a pure-Go string check so the dry-run path can
 // validate without GStreamer. The checks run in a fixed order so the output
 // is deterministic.
-func pipelineContract(text string) (missingMandatory, present []string) {
+func pipelineContract(text string, unmanaged bool) (missingMandatory, present []string) {
 	type check struct {
 		name string
 		alts []string
@@ -60,7 +73,9 @@ func pipelineContract(text string) (missingMandatory, present []string) {
 		// pulls its buffers (gst_app_sink_pull_sample) and sends SRT itself
 		// over the Go-owned socket (no in-pipeline SRT sink) — spec §2.
 		{"bytetap", []string{"appsink"}},
-		{"encoder", []string{"venc_bps", "venc_kbps"}},
+	}
+	if !unmanaged {
+		checks = append(checks, check{"encoder", []string{"venc_bps", "venc_kbps"}})
 	}
 	for _, c := range checks {
 		found := false
@@ -103,7 +118,13 @@ func main() {
 
 	o, err := parseFlags(os.Args[1:])
 	if err != nil {
+		if !errors.Is(err, flag.ErrHelp) {
+			fmt.Fprintln(os.Stderr, err)
+		}
 		usage()
+		if errors.Is(err, flag.ErrHelp) {
+			return
+		}
 		os.Exit(2)
 	}
 	if err := run(o); err != nil {

@@ -273,9 +273,12 @@ named elements:
 | `v_delay` / `a_delay`         | Optional                           | `identity` elements (`signal-handoffs=TRUE`) for A/V sync.                                                                                                                                                                                                                                                      |
 | `ptsfixup`                    | Optional                           | `identity` PTS smoothe (OBS-compat); presence-only, no action.                                                                                                                                                                                                                                                  |
 
-If the encoder is missing, adaptive bitrate is disabled and a clear error is
-logged. If the `appsink` is missing from a pipeline expected to stream (or is
-the wrong element type), a clear error is logged.
+For audio-only streams or fixed hardware encoders without a named bitrate
+control, pass `--unmanaged-bitrate`. The terminal `appsink` is still required.
+`--av-delay-ms 120` delays audio by 120 ms at `a_delay`; negative values delay
+video at `v_delay`. Templates without the corresponding identity cannot apply
+that offset. The encoder uses `bps` on Rockchip MPP encoders that expose it and
+`bitrate` on other encoders.
 
 **H.264 framing before the appsink is mandatory for real players.** x264enc
 emits AVCC (length-prefixed) NALs, while SRT receivers (e.g. OBS `srt://`

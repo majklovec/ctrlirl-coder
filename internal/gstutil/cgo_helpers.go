@@ -40,6 +40,7 @@ int gstutil_set_num(void *obj, const char *name, long long value) {
 	if (o == NULL || name == NULL) {
 		return -1;
 	}
+
 	GParamSpec *ps = g_object_class_find_property(G_OBJECT_GET_CLASS(o), name);
 	if (ps == NULL) {
 		return -1;
@@ -72,6 +73,10 @@ int gstutil_set_num(void *obj, const char *name, long long value) {
 	g_object_setv(o, 1, &name, &val);
 	g_value_unset(&val);
 	return 0;
+}
+
+static gboolean gstutil_has_property(void *obj, const char *name) {
+	return g_object_class_find_property(G_OBJECT_GET_CLASS(obj), name) != NULL;
 }
 
 // Render a caps-typed property as a string (g_object_get_property +
@@ -169,6 +174,12 @@ import (
 	"github.com/go-gst/go-glib/pkg/gobject/v2"
 	"github.com/go-gst/go-gst/pkg/gst"
 )
+
+func HasProperty(el gst.Element, name string) bool {
+	cname := C.CString(name)
+	defer C.free(unsafe.Pointer(cname))
+	return el != nil && C.gstutil_has_property(Ptr(el), cname) != 0
+}
 
 // SetNumericProperty sets an integer/enum property on an element through
 // the non-varargs g_object_setv path. The go-gst/go-glib binding goes
