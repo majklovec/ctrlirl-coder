@@ -371,6 +371,33 @@ func TestSenderReloadUplinks(t *testing.T) {
 	}
 }
 
+// An unchanged [srtla] section (e.g. a SIGHUP that only changed the bitrate)
+// must not tear down the uplinks: re-registration stalls the stream long
+// enough to fill the SRT send buffer and trigger retransmits.
+func TestSenderReloadUnchangedKeepsUplinks(t *testing.T) {
+	s, err := New(testCfg(), nil, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.startNow(); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	old := s.Uplinks()[0]
+	s.mu.Lock()
+	s.hasConnected = true
+	s.mu.Unlock()
+	if err := s.Reload(*testCfg()); err != nil {
+		t.Fatal(err)
+	}
+	if s.Uplinks()[0] != old || old.Conn() == nil {
+		t.Fatal("unchanged reload replaced or closed the existing uplink")
+	}
+	if !s.HasConnected() {
+		t.Fatal("unchanged reload reset the registration state")
+	}
+}
+
 func TestSenderReloadFailureKeepsExistingUplink(t *testing.T) {
 	s, err := New(testCfg(), nil, time.Now)
 	if err != nil {

@@ -152,6 +152,9 @@ func (s *Sender) Reload(cfg Config) error {
 	if err != nil {
 		return err
 	}
+	if s.unchanged(&norm, addrs) {
+		return nil
+	}
 	ups := buildUplinks(&norm, s.now)
 	if err := connectUplinks(ups, addrs[0]); err != nil {
 		return err
@@ -185,6 +188,25 @@ func (s *Sender) Reload(cfg Config) error {
 
 	s.log.Info("srtla: sender reloaded", "uplinks", len(norm.UplinkIPs), "mode", norm.Mode)
 	return nil
+}
+
+// unchanged reports whether a reload would rebuild an identical sender.
+// Rebuilding forces uplink re-registration, which stalls a live stream.
+func (s *Sender) unchanged(cfg *Config, addrs []*net.UDPAddr) bool {
+	s.upMu.RLock()
+	defer s.upMu.RUnlock()
+	cur := s.cfg
+	if cur == nil || cur.ReceiverHost != cfg.ReceiverHost || cur.ReceiverPort != cfg.ReceiverPort ||
+		cur.Mode != cfg.Mode || cur.ConnTimeoutMs != cfg.ConnTimeoutMs ||
+		!slices.Equal(cur.UplinkIPs, cfg.UplinkIPs) || len(s.dests) != len(addrs) {
+		return false
+	}
+	for i, a := range addrs {
+		if !a.IP.Equal(s.dests[i].IP) || a.Port != s.dests[i].Port {
+			return false
+		}
+	}
+	return true
 }
 
 // resolveReceiver resolves the receiver host:port into its UDP addresses.

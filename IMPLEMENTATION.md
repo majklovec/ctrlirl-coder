@@ -599,6 +599,20 @@ Still open:
   137 decisions and delivered 28.6 MB. Direct-SRT streaming/shutdown smoke
   passed. Separately, SRTLA SIGINT shutdown required timeout's forced kill
   (exit 137); shutdown behavior is outside this bitrate fix.
+  **Actual trigger:** a bitrate change through the API. The control app's
+  `setBitrate` API rewrites the TOML and sends SIGHUP (the user's log shows
+  `SIGHUP: reloading config and scene` → `srtla: sender reloaded` right before
+  the stall); the coder's own `config.set` RPC takes the same `reloadSink`
+  path. Every reload unconditionally rebuilt the
+  SRTLA sender — closing uplinks and re-registering — even with an unchanged
+  `[srtla]` section. The ~1 s outage filled the SRT send buffer (121 KB) and
+  produced 281 retransmits, which the old balancer turned into a collapse.
+  `Sender.Reload` is now a no-op when the normalized config and resolved
+  receiver addresses match; changed uplinks/mode/receiver still rebuild.
+  Verified e2e against `srtla_rec` with the user's pipeline, max bitrate
+  3000→2500→3000 via both `config.set` RPC and TOML+SIGHUP: the pre-fix binary
+  re-registered the uplink on every `config.set`; the fixed binary kept one
+  registration, 0 retransmits, and the target tracked the new max.
 
 - **2026-11-30 (SRTLA handshake fix — receiver reply from a different local IP):**
   The SRTLA registration never completed against a real `srtla_rec`: the
