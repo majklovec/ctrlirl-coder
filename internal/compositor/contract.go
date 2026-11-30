@@ -111,10 +111,13 @@ func (cp *CompositorPipeline) findAppsink(el gst.Element) {
 		return
 	}
 	cp.tapEl = el
+	// Timestamp pacing includes audio, mux overhead and encoder overshoot.
+	// A video-only byte-rate clamp slows even a self-paced live stream.
+	el.SetObjectProperty("sync", true)
 	// drop=false: the streaming thread MAY block on a slow drain — that
 	// backpressure is what makes VOD sources (HLS EXT-X-ENDLIST, local file)
 	// play at 1× real time instead of draining at network speed and hitting
-	// EOS in seconds. The 1×-paced Go drain (pacer) is the consumer; when it
+	// EOS in seconds. The clock-synchronized appsink is the consumer; when it
 	// keeps up the appsink never fills. A live source that fills it (send
 	// stall) blocks the pipeline — a correct live behaviour, not a drop. The
 	// earlier seg1→seg2 deadlock with drop=false came from the "live"
@@ -132,7 +135,7 @@ func (cp *CompositorPipeline) findAppsink(el gst.Element) {
 	if err := gstutil.SetNumericProperty(el, "max-buffers", int64(600)); err != nil {
 		slog.Warn("pipeline: appsink max-buffers set failed", "err", err)
 	}
-	slog.Info("pipeline: terminal appsink found", "name", "appsink", "drop", false, "max-buffers", 600)
+	slog.Info("pipeline: terminal appsink found", "name", "appsink", "sync", true, "drop", false, "max-buffers", 600)
 }
 
 // HasCompositor reports whether the pipeline template carries a compositor

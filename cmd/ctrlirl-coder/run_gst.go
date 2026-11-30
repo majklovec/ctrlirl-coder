@@ -148,14 +148,6 @@ func run(o *options) error {
 		a.ctl = startController(ctx, a.sink, a.puller, cp, cfg)
 	}
 
-	// Pace the appsink drain at the adaptive target so VOD sources (HLS
-	// EXT-X-ENDLIST, local file) play at 1× wall clock instead of draining
-	// at network speed and hitting EOS. Wired after the controller exists
-	// because the target is the balancer's live state.
-	if a.puller != nil && a.ctl != nil {
-		a.puller.SetPaceRateSupplier(func() int64 { return int64(a.ctl.CurBitrate()) })
-	}
-
 	// The scene controller exists even without an API listener: SIGHUP
 	// reloads go through it.
 	a.rpc = rpc.New(cp, initial, slog.Default())

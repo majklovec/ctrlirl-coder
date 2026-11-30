@@ -138,7 +138,7 @@ func (cp *CompositorPipeline) Start() error {
 	// live-marking just the terminal appsink put the source branch in live
 	// mode because contexts flow up the pad graph). Keeping the source
 	// non-live makes it VOD-pausable: the appsink's backpressure (drop=false)
-	// pauses the paused-able pipeline, the 1×-paced Go drain keeps
+	// pauses the paused-able pipeline, the clock-synchronized appsink keeps
 	// consuming, and the VOD demux re-fetches the next segment just in
 	// time — a finite playlist plays at real time instead of draining to
 	// EOS at network speed. Must be set while the pipeline is not playing.

@@ -199,6 +199,15 @@ window), negotiated framerate (read once from the appsink's sink-pad caps), last
 `general.frame_stall_ms`, default 3000 ms) that the controller uses to force the encoder to its
 floor when no encoded frames arrive (see §7).
 
+**Pacing uses the pipeline clock, not the video bitrate.** The terminal appsink is forced to
+`sync=true` (including templates that specify `sync=false`), alongside `drop=false`.
+`mpegtsmux` output buffers carry advancing timestamps, contrary to the earlier 2026-11-25
+claim below. GStreamer's sink synchronizes these against the segment and pipeline clock,
+keeping finite VOD and live sources at real time without a second Go byte-rate limiter.
+Audio, TS overhead, encoder overshoot and bitrate changes do not change playback speed.
+This applies even with `--unmanaged-bitrate`; untimestamped buffers are not artificially
+paced by an invented video rate.
+
 **History — the designs this replaced, and why:**
 
 The **first** extraction design kept the buffers in a fixed-size C MPSC ring guarded by
@@ -449,6 +458,11 @@ peer).
     full 32 kB batch held a 500 kbit/s stream back by half a second.
 15. **`[srt] max_bandwidth_kbps` is converted to bytes/s** for `SRTO_MAXBW` (it was passed through
     unconverted until 2026-11-28, capping a "6000" stream at 48 kbit/s).
+16. **Terminal appsink clock synchronization is mandatory.** Startup forces `sync=true`
+    alongside `drop=false`, overriding a template's `sync=false`. The video-target byte
+    pacer was removed on 2026-11-30: it slowed the combined audio/video TS and starved
+    receiver audio despite zero network loss. Native timestamp pacing preserves 1x VOD
+    playback and follows segment/clock changes without depending on bitrate.
 
 ## 5. What remains (next work)
 
@@ -497,9 +511,9 @@ Still open:
    session. `[srtla]` SIGHUP reload prepares replacement uplinks before closing old ones;
    operator instructions live in README.md ("SRT link aggregation").
 
-### 5.1 Open issues found on 2026-11-28 (not fixed)
+### 5.1 Issues found on 2026-11-28
 
-1. **The VOD drain pacer throttles live sources.** `gstpull`'s pacer clamps the drain to the
+1. **The VOD drain pacer throttles live sources (fixed 2026-11-30).** `gstpull`'s former pacer clamped the drain to the
    controller's target bitrate — the *video encoder's* target. What leaves the muxer is more
    than that: audio, TS overhead, encoder overshoot. For a self-pacing live source the drain is
    therefore held slightly *below* the production rate; the appsink (`drop=false`,
@@ -515,10 +529,13 @@ Still open:
    | 500 kbit/s, paced | 78 | 0.63 MB | pinned at 500 kbit/s |
    | 500 kbit/s, unpaced | 295 | 1.42 MB | 544–553 kbit/s |
 
-   The binary from before this round shows the same numbers, so it predates it. A fix needs a
-   decision: pace on stream time (the encoder's PTS against the wall clock) instead of on
-   bytes, or only pace when a VOD-capable source is attached. Raising the pace rate by a
-   margin is not a fix — a VOD source would then play that much too fast.
+   Fixed by removing the byte limiter and forcing appsink `sync=true`; see §2.5.
+   The user's non-live 1080p30 SMPTE + AAC pipeline reproduced 669 ms of media-clock
+   lag over 10.056 s through SRTLA, despite continuous AAC packets and zero loss.
+   After the fix the same window delivered 10.069 s of media over 10.053 s wall time
+   (16 ms ahead). `scripts/test-audio-clock.sh` locks down actual binary delivery,
+   timestamp continuity and decoded silence; `TestMuxClockPacing` covers finite
+   live/non-live pipelines, explicit `sync=false` templates and bitrate changes.
 2. **A browser layer whose page does not repaint still costs a PNG decode per frame.** The
    feeder re-pushes the latest frame every frame interval to keep the layer's stream alive.
    Measured (same PNG pushed through `appsrc ! pngdec ! videoconvert ! videoscale`): 90 % of a

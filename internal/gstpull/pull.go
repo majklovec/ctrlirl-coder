@@ -9,15 +9,15 @@
 // Why the pull model: `gst_app_sink_pull_sample` is an application-thread API
 // designed to be called from the app, so all of it runs on an ordinary Go
 // goroutine — no cgo callback ever executes on GStreamer's streaming
-// pthread. The pull loop is additionally paced to 1× wall clock at the
-// adaptive target bitrate (pacer) so VOD sources (HLS EXT-X-ENDLIST, local
-// file) are consumed at real time instead of draining at network speed and
-// hitting EOS. The terminal appsink runs with drop=false, so the 1×-paced
+// pthread. The terminal appsink synchronizes buffer timestamps to the
+// pipeline clock so VOD sources (HLS EXT-X-ENDLIST, local files) are
+// consumed at real time instead of draining at network speed and
+// hitting EOS. The terminal appsink runs with drop=false, so the clock-paced
 // drain backpressures the streaming thread and throttles the VOD source to
 // real time (the source is VOD-pausable: the "live" GST_CONTEXT is scoped
 // to the audio-tail branch head (liveadder), never the source branch — a
 // live demux would deadlock on that backpressure at the segment boundary).
-// Live sources are self-pacing, so the pacer is a no-op for them.
+// Live sources follow the same pipeline clock without a byte-rate clamp.
 //
 // The puller is also the appsink *stats* surface consumed by the adaptive
 // bitrate controller: pulled frame count, pulled-bytes throughput, last
@@ -83,24 +83,6 @@ type Puller struct {
 	frDen   atomic.Int32
 	lastPTS atomic.Uint64 // last buffer PTS (ns, 0 if unset)
 
-	// paceRate supplies the VOD drain pace in bits/s — a closure over the
-	// adaptive bitrate controller's current target. Nil → no pacing (a live
-	// source needs none). Kept as a supplier (not a value) because the
-	// balancer changes the target continuously, and as an atomic pointer
-	// because the supplier is wired in AFTER Run has started (the controller
-	// outlives data-path start).
-	paceRate atomic.Pointer[func() int64]
-}
-
-// SetPaceRateSupplier wires the drain pacer to a live target-bitrate source
-// (bit/s). Pass nil to disable pacing. Thread-safe; may be called after Run
-// has started (the Run loop loads the pointer per batch).
-func (p *Puller) SetPaceRateSupplier(fn func() int64) {
-	if fn == nil {
-		p.paceRate.Store(nil)
-		return
-	}
-	p.paceRate.Store(&fn)
 }
 
 // framerateTriesMax bounds the caps-framerate probes: a mpegts terminal
@@ -156,94 +138,14 @@ const (
 	drainMaxHold = 20 * time.Millisecond
 )
 
-// paceSleepQuantumMS bounds how often the pacer actually sleeps: sub-millisecond
-// debt is accumulated and only converted into a sleep once it reaches this
-// quantum, so a run of small batches does not turn into a run of tiny
-// sleeps.
-const paceSleepQuantumMS int64 = 1
-
-// paceReanchorMS re-anchors the pacer when the drain falls this far behind
-// wall clock (e.g. after a long SRT send stall): without the re-anchor the
-// next tick would demand a huge catch-up sleep and freeze the stream.
-const paceReanchorMS int64 = 500
-
-// pacer paces the appsink drain at the encoder's target byte rate so a VOD
-// source plays at 1× wall clock.
-//
-// Why byte-rate, not PTS: the pipeline's terminal appsink sits downstream of
-// an mpegtsmux, whose outgoing buffers carry NO presentation timestamp (the
-// PTS lives inside the TS payload) — a PTS-based pace can't work here. Bytes
-// are what the terminal actually emits, and its rate is the encoder's target
-// bitrate. Pacing the drain by bytes (ffmpeg -re for VOD) makes a VOD source
-// (HLS playlist with EXT-X-ENDLIST, local file) play at real time: hlsdemux2
-// has no live mode in GStreamer 1.28, so without pacing it runs at network
-// speed and the un-paced drain consumes a finite playlist in seconds
-// (measured: a ~30-min 60-fps HLS master playlist drained in ~4 min). The
-// SRT listener then sees a stream already at EOS — OBS plays the first few
-// seconds and "stops". The 1×-paced drain therefore consumes the finite
-// playlist at real time: with the terminal appsink at drop=false the slow
-// drain backpressures the streaming thread, and the VOD-pausable source
-// (the "live" context is scoped to the audio-tail branch, not the source
-// branch — a live demux deadlocks on that backpressure) yields to it and
-// fetches each next segment just in time, until the playlist is exhausted.
-// For self-pacing live sources (SRT, camera) the drain never outruns the
-// source, so drift stays ≤0 and the pacer is a no-op.
-type pacer struct {
-	anchored   bool
-	anchorWall int64  // monotonic ms at anchor
-	anchorCum  uint64 // cumulative bytes drained at anchor
-	cum        uint64 // running cumulative bytes drained
-	debtMS     int64  // accumulated sub-quantum sleep debt
-}
-
-// tick returns how long the drain should sleep, having just drained n bytes
-// at monotonic time now (ms), to keep up to rateBps (bits/s). A non-positive
-// rate disables pacing (no target yet / live source).
-func (pc *pacer) tick(now int64, n uint64, rateBps int64) time.Duration {
-	if rateBps <= 0 || n == 0 {
-		return 0
-	}
-	pc.cum += n
-	if !pc.anchored {
-		pc.anchored, pc.anchorWall = true, now
-		pc.anchorCum, pc.debtMS = pc.cum, 0
-		return 0
-	}
-	sentSince := pc.cum - pc.anchorCum
-	if sentSince == 0 {
-		return 0
-	}
-	// Wall time legitimately needed to send sentSince bytes at rateBps:
-	// bytes * 8 (bit) * 1000 (ms) / bits-per-second.
-	due := float64(pc.anchorWall) + float64(sentSince*8000)/float64(rateBps)
-	driftMS := int64(due) - now
-	switch {
-	case driftMS < -paceReanchorMS:
-		// Fell well behind wall (a long SRT send stall): re-anchor so the
-		// next tick does not demand a huge catch-up sleep and freeze the
-		// stream — catch up without sleeping.
-		pc.anchorWall, pc.anchorCum, pc.debtMS = now, pc.cum, 0
-	case driftMS > 0:
-		// Ahead of wall: sleep to hold 1×.
-		pc.debtMS += driftMS
-		if pc.debtMS >= paceSleepQuantumMS {
-			d := time.Duration(pc.debtMS) * time.Millisecond
-			pc.debtMS = 0
-			return d
-		}
-	}
-	return 0
-}
-
 // Run drains the appsink into send until the pipeline reaches EOS or NULL,
 // or ctx is cancelled (checked between batches; a drain blocked on an idle
 // appsink returns once the pipeline is stopped).
 //
 // One cgo call per batch: the C drain blocks for the first buffer, then
 // collects what follows (see drainLinger / drainMaxHold) into a reused Go
-// buffer — no per-buffer crossing, no allocation. The drain is paced to 1×
-// wall clock from the drained byte rate (pacer) — a no-op for self-pacing
-// live sources, the real-time clamp for VOD sources.
+// buffer — no per-buffer crossing, no allocation. The appsink's sync=true
+// paces timestamps to the pipeline clock, independent of encoded byte rate.
 func (p *Puller) Run(ctx context.Context, send Send) {
 	el := p.el
 	if el == nil {
@@ -261,7 +163,6 @@ func (p *Puller) Run(ctx context.Context, send Send) {
 		winStart = int64(nowMS())
 		winBytes uint64
 		frTries  int
-		pace     pacer
 	)
 	for ctx.Err() == nil {
 		b := d.drain(buf, drainLinger, drainMaxHold)
@@ -277,16 +178,6 @@ func (p *Puller) Run(ctx context.Context, send Send) {
 
 		now := int64(nowMS())
 		size := uint64(b.bytes)
-		if rateFn := p.paceRate.Load(); rateFn != nil {
-			if sleep := pace.tick(now, size, (*rateFn)()); sleep > 0 {
-				// 1× wall clock at the target bitrate: VOD HLS/file sources
-				// would otherwise drain at network speed and hit EOS while
-				// the SRT listener is still on the first minute. Live
-				// sources never produce positive drift → no sleep.
-				time.Sleep(sleep)
-				now = int64(nowMS())
-			}
-		}
 
 		// Liveness + stats: a few relaxed atomic stores per batch.
 		p.frames.Add(uint64(b.buffers))
@@ -359,7 +250,7 @@ func (p *Puller) Framerate() float64 {
 }
 
 // LastPTS is the presentation timestamp (ns) of the last pulled buffer that
-// carried one; 0 if none did (mpegtsmux output is untimed).
+// carried one; 0 if none did or the timestamp is zero.
 func (p *Puller) LastPTS() uint64 { return p.lastPTS.Load() }
 
 // LastFrameAge is the time since the last pulled frame (0 if none yet). The

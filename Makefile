@@ -55,7 +55,7 @@ CERALIVE_CGO_CFLAGS  := -I$(abspath $(BUNDLE_DIR))/include
 
 .PHONY: all build \
         dist dist-amd64 dist-arm64 bundle-amd64 \
-        test vet test-integration test-stream test-obs \
+        test vet test-integration test-stream test-audio-clock test-obs \
         docker docker-arm64 deb deb-amd64 deb-arm64 clean
 
 all: dist-amd64
@@ -141,6 +141,10 @@ test-integration: dist-amd64
 ## Env overrides: PORT, DURATION, MIN_BYTES, KEEP_TMP=1 (see the script).
 test-stream: dist-amd64
 	@bash scripts/test-stream.sh
+
+## Audio delivery clock + continuity; SINK=srtla needs srtla_rec.
+test-audio-clock: dist-amd64
+	@bash scripts/test-audio-clock.sh
 
 ## Stream the amd64 binary into a running OBS SRT Input on 127.0.0.1:7000
 test-obs: dist-amd64
