@@ -1,3 +1,10 @@
+## [1.6.2](https://github.com/majklovec/ctrlirl-coder/compare/v1.6.1...v1.6.2) (2026-11-30)
+
+
+### Bug Fixes
+
+* **srtla:** skip reload when config unchanged ([7529ed2](https://github.com/majklovec/ctrlirl-coder/commit/7529ed2acbaae28c3c3029688500d0a35b7aa6b4))
+
 ## [1.6.1](https://github.com/majklovec/ctrlirl-coder/compare/v1.6.0...v1.6.1) (2026-11-30)
 
 
