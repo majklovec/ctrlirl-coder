@@ -16,6 +16,7 @@ import (
 	"os"
 	"slices"
 
+	"ctrlirl-coder/internal/config"
 	"ctrlirl-coder/internal/scene"
 )
 
@@ -54,14 +55,32 @@ type response struct {
 // JSON-RPC tooling.
 type Server struct {
 	ctl     *Controller
+	cfg     ConfigBackend // nil: config.* methods are unavailable (disabled)
 	methods map[string]handler
 }
 
-// NewServer returns the handler for a control controller.
-func NewServer(ctl *Controller) *Server {
-	s := &Server{ctl: ctl}
+// NewServer returns the handler for a control controller. cfg may be nil —
+// the config.* methods then answer a method-not-found-style disabled error.
+func NewServer(ctl *Controller, cfg ConfigBackend) *Server {
+	s := &Server{ctl: ctl, cfg: cfg}
 	s.methods = s.methodTable()
 	return s
+}
+
+// ConfigBackend is the live-config surface the config.* rpc methods talk to:
+// a read (Current / Path) and an apply (Set: validate, live-apply what the
+// runtime supports, persist to disk, restart-report the rest). The app in
+// main owns the real implementation; tests use a stub.
+type ConfigBackend interface {
+	// Current returns a copy of the config in effect (defaults applied).
+	Current() *config.Config
+	// Path is the on-disk TOML file a Set persists to (empty: Set is an
+	// error — the process has no writable config file).
+	Path() string
+	// Set applies p: patch the current config, re-validate, live-apply the
+	// runtime-safe subset, save the TOML. restart lists the dotted paths
+	// inside p that need a process restart to take effect.
+	Set(p *config.Patch) (restart []string, err error)
 }
 
 // handler is one JSON-RPC method: decodes its params, returns the result or
@@ -77,6 +96,8 @@ func (s *Server) methodTable() map[string]handler {
 	return map[string]handler{
 		"system.ping":   func(json.RawMessage) (any, *errorObj) { return "pong", nil },
 		"system.status": func(json.RawMessage) (any, *errorObj) { return s.status(), nil },
+		"config.get":    method(s.configGet),
+		"config.set":    method(s.configSet),
 		"scene.get":     func(json.RawMessage) (any, *errorObj) { return s.ctl.Current(), nil },
 		"scene.names":   func(json.RawMessage) (any, *errorObj) { return s.ctl.SceneNames(), nil },
 		"scene.load":    method(s.sceneLoad),
@@ -219,6 +240,35 @@ func (s *Server) status() map[string]any {
 		"layers": layers,
 		"scenes": s.ctl.SceneNames(),
 	}
+}
+
+// --- config methods --------------------------------------------------------
+
+// configGet is the config.get method: the full in-effect configuration
+// (defaults applied). An empty params object is fine.
+func (s *Server) configGet(_ struct{}) (any, *errorObj) {
+	if s.cfg == nil {
+		return nil, &errorObj{Code: CodeMethodNotFound, Message: "config backend not available"}
+	}
+	return map[string]any{"config": s.cfg.Current()}, nil
+}
+
+// configSet is the config.set method: patch, re-validate, live-apply,
+// persist. The response reports the applied config and the dotted paths
+// that only take effect on restart (persisted regardless).
+func (s *Server) configSet(in config.Patch) (any, *errorObj) {
+	if s.cfg == nil {
+		return nil, &errorObj{Code: CodeMethodNotFound, Message: "config backend not available"}
+	}
+	restart, err := s.cfg.Set(&in)
+	if err != nil {
+		return nil, appErrf("%v", err)
+	}
+	out := map[string]any{"config": s.cfg.Current()}
+	if len(restart) > 0 {
+		out["restart_required_for"] = restart
+	}
+	return out, nil
 }
 
 func invalidParams(msg string) *errorObj {

@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"ctrlirl-coder/internal/config"
 	"ctrlirl-coder/internal/scene"
 	"ctrlirl-coder/internal/server"
 )
@@ -154,7 +155,7 @@ func respApplied(t *testing.T, resp map[string]any) []string {
 func startServer(t *testing.T, ctl *Controller) *client {
 	t.Helper()
 	srv, err := server.New(server.Config{Addr: "127.0.0.1:0"}, map[string]http.Handler{
-		"/rpc": NewServer(ctl),
+		"/rpc": NewServer(ctl, nil),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -612,5 +613,149 @@ func TestSceneNamesEmptyIsListAndSorted(t *testing.T) {
 	}
 	if got := mustJSON(t, ctl.SceneNames()); got != `["a","b","c"]` {
 		t.Fatalf("SceneNames = %s, want sorted", got)
+	}
+}
+
+// fakeConfig is a ConfigBackend for the config.* tests: it patches an
+// in-memory config and reports the restart keys the app would.
+type fakeConfig struct {
+	mu   sync.Mutex
+	cur  *config.Config
+	path string
+}
+
+func (f *fakeConfig) Current() *config.Config {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.cur.Clone()
+}
+
+func (f *fakeConfig) Path() string { return f.path }
+
+func (f *fakeConfig) Set(p *config.Patch) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	nx := f.cur.Clone()
+	nx.Patch(p)
+	nx.Normalize()
+	if err := nx.Validate(); err != nil {
+		return nil, err
+	}
+	f.cur = nx
+	return config.RestartKeys(p), nil
+}
+
+func TestConfigRPC(t *testing.T) {
+	base := &config.Config{}
+	base.Normalize()
+	cf := &fakeConfig{cur: base, path: "/nonexistent/out.toml"}
+	ctl := New(&recApplier{}, nil, nil)
+	srv, err := server.New(server.Config{Addr: "127.0.0.1:0"}, map[string]http.Handler{
+		"/rpc": NewServer(ctl, cf),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.Start(context.Background())
+	defer func() { _ = srv.Stop() }()
+	hc := &http.Client{}
+	defer hc.CloseIdleConnections()
+	baseURL := "http://" + srv.Addr()
+
+	call := func(id int, method, params string) map[string]any {
+		body := fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":%q,"params":%s}`, id, method, params)
+		resp, err := hc.Post(baseURL+"/rpc", "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		data, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out map[string]any
+		if err := json.Unmarshal(data, &out); err != nil {
+			t.Fatalf("bad response %q: %v", data, err)
+		}
+		return out
+	}
+
+	// config.get returns the in-effect config with its tables.
+	r := call(1, "config.get", "{}")
+	if r["error"] != nil {
+		t.Fatalf("config.get: %v", r["error"])
+	}
+	res, _ := r["result"].(map[string]any)
+	cfg, _ := res["config"].(map[string]any)
+	if _, ok := cfg["general"].(map[string]any); !ok {
+		t.Fatalf("config.get missing general: %v", res)
+	}
+
+	// config.set a live-only patch: applied, no restart keys.
+	r = call(2, "config.set", `{"general":{"balancer":"aimd","max_bitrate":5000}}`)
+	if r["error"] != nil {
+		t.Fatalf("config.set: %v", r["error"])
+	}
+	res, _ = r["result"].(map[string]any)
+	cfg, _ = res["config"].(map[string]any)
+	gen, _ := cfg["general"].(map[string]any)
+	if gen["max_bitrate"] != 5000.0 || gen["balancer"] != "aimd" {
+		t.Errorf("set general = %v", gen)
+	}
+	if gen["min_bitrate"] != 500.0 {
+		t.Errorf("min_bitrate must be kept, got %v", gen["min_bitrate"])
+	}
+	if res["restart_required_for"] != nil {
+		t.Errorf("live-only set reports restart: %v", res["restart_required_for"])
+	}
+
+	// A restart-unsafe key reports the dotted path.
+	r = call(3, "config.set", `{"srt":{"latency":3000}}`)
+	res, _ = r["result"].(map[string]any)
+	rb, _ := res["restart_required_for"].([]any)
+	if len(rb) != 1 || rb[0] != "srt" {
+		t.Errorf("restart keys = %v, want [srt]", res["restart_required_for"])
+	}
+
+	// An invalid patch is rejected and leaves the prior state.
+	r = call(4, "config.set", `{"general":{"min_bitrate":9000,"max_bitrate":1000}}`)
+	if code, _ := respErr(t, r); code != CodeAppError {
+		t.Errorf("invalid set code = %d, want app error", code)
+	}
+	r = call(5, "config.get", "{}")
+	res, _ = r["result"].(map[string]any)
+	cfg, _ = res["config"].(map[string]any)
+	gen, _ = cfg["general"].(map[string]any)
+	if gen["max_bitrate"] != 5000.0 {
+		t.Errorf("invalid set must not persist, max = %v", gen["max_bitrate"])
+	}
+}
+
+// The config.* methods are absent (disabled) when the server has no backend.
+func TestConfigRPCDisabled(t *testing.T) {
+	ctl := New(&recApplier{}, nil, nil) // NewServer(ctl, nil)
+	srv, err := server.New(server.Config{Addr: "127.0.0.1:0"}, map[string]http.Handler{
+		"/rpc": NewServer(ctl, nil),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.Start(context.Background())
+	defer func() { _ = srv.Stop() }()
+	hc := &http.Client{}
+	defer hc.CloseIdleConnections()
+	body := `{"jsonrpc":"2.0","id":1,"method":"config.get","params":{}}`
+	resp, err := hc.Post("http://"+srv.Addr()+"/rpc", "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(resp.Body)
+	var out map[string]any
+	if err := json.Unmarshal(data, &out); err != nil {
+		t.Fatalf("bad response %q", data)
+	}
+	if out["error"] == nil {
+		t.Errorf("config.get without a backend must error, got %v", out)
 	}
 }

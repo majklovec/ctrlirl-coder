@@ -163,17 +163,17 @@ func (c *Controller) balancerLoop(ctx context.Context) {
 }
 
 // overlayLoop renders the stats text at the configured interval
-// (default 1 Hz, spec §5.8 / §2.1).
+// (default 1 Hz, spec §5.8 / §2.1). The ticker is re-timed on every loop
+// turn so a runtime change to the interval (SIGHUP / config.set) takes
+// effect without restarting the loop — only a disabled→enabled transition
+// (enabled at start, disabled by a reload) short-circuits on entry.
 func (c *Controller) overlayLoop(ctx context.Context) {
 	_, _, ov := c.snapshot()
 	if !ov.Enabled {
 		<-ctx.Done()
 		return
 	}
-	interval := time.Duration(ov.IntervalMS) * time.Millisecond
-	if interval <= 0 {
-		interval = time.Second
-	}
+	interval := ovInterval(ov)
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	for {
@@ -185,6 +185,10 @@ func (c *Controller) overlayLoop(ctx context.Context) {
 			if !ov.Enabled {
 				continue
 			}
+			if ni := ovInterval(ov); ni != interval {
+				interval = ni
+				t.Reset(ni)
+			}
 			s, err := c.src.Stats()
 			if err != nil {
 				// The link may be down (ErrNotConnected between
@@ -195,6 +199,15 @@ func (c *Controller) overlayLoop(ctx context.Context) {
 			c.applier.SetOverlayText(renderOverlay(c, s, ov.Format))
 		}
 	}
+}
+
+// ovInterval maps a config overlay interval to a safe ticker duration
+// (non-positive → 1 s default, as before the live re-tick).
+func ovInterval(ov config.Overlay) time.Duration {
+	if ms := int(ov.IntervalMS); ms > 0 {
+		return time.Duration(ms) * time.Millisecond
+	}
+	return time.Second
 }
 
 func (c *Controller) trackRTT(s sinks.Stats) {

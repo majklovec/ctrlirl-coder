@@ -96,6 +96,39 @@ A layer object matches the scene schema:
 | `filter.remove` | `{id, index}`                 | remove by position                         |
 | `filter.set`    | `{id, index, kind?, params?}` | update kind/params in place                |
 
+### Config
+
+Read/write the process configuration. `config.set` is a **partial patch**:
+present fields replace the current value, omitted fields are unchanged. The
+patch is validated against the merged config before anything changes — an
+invalid patch leaves both the running config and the on-disk file untouched.
+
+| Method        | Params                              | Result                                                          |
+| ------------- | ----------------------------------- | --------------------------------------------------------------- |
+| `config.get`  | —                                   | `{config: <full in-effect config>}`                              |
+| `config.set`  | `<config patch>` (any table present) | `{config: <new config>, restart_required_for?: [dotted paths]}` |
+
+Every table mirrors the TOML layout (`general`, `srt`, `srtla`, `adaptive`,
+`aimd`, `overlay`, `pipeline`, `scene`, `control`) plus top-level `sink`.
+Fields accept the same scalar types as `config.get` returns.
+
+**Applied live** (no restart): `general` (bitrates, `balancer`,
+`frame_stall_ms`), `adaptive`, `aimd`, `overlay`, `srtla.*`.
+
+**Persisted, effective on restart** (reported in `restart_required_for`):
+`sink`, `srt.*` (socket options are set at connect time), `pipeline.template`,
+`scene.config_path`, `control.addr`. These are written to the config file and
+take effect on the next process start (or `SIGHUP` where the runtime reloads
+them) — a `config.set` that carries only such keys changes nothing until then.
+
+`config.set` writes the merged config back to the TOML file the process
+started from (`--config`). When no config file path is set (e.g. `--config`
+omitted), the patch still applies in memory and is reported, but is not
+persisted.
+
+If the server was started without a config backend, `config.*` return
+method-not-found.
+
 ## Wire format
 
 JSON-RPC 2.0 over HTTP. `POST /rpc` takes one request object (or a 2.0
@@ -145,6 +178,12 @@ req 4 filter.set '{"id":"logo","index":0,"params":{"brightness":0.2}}'
 req 5 layer.remove '{"id":"logo"}'
 req 6 scene.switch '{"name":"main"}'
 req 7 scene.save '{"path":"/tmp/scene-new.json"}'
+
+# read the live config, then patch it (bitrates apply immediately)
+req 10 config.get '{}'
+req 11 config.set '{"general":{"max_bitrate":4000,"balancer":"aimd"}}'
+# a restart-only key persists and is flagged
+req 12 config.set '{"srt":{"latency":3000}}'
 
 # metrics on the same listener (Prometheus text exposition format)
 curl -s "http://$API/metrics"

@@ -286,6 +286,19 @@ peer).
   encoders like `x264enc` still use their real `bitrate` property.
 - SIGHUP switches the active balancer when its algorithm changes and preserves
   its running state when only tuning parameters change.
+- **Config is writable at runtime via RPC** — `config.get`/`config.set`
+  (see `RPC.md`). `config.set` is a partial patch (present-only fields,
+  `layer.set` semantics), merged over the running config, re-validated
+  (failure leaves memory + file untouched), live-applied, then persisted back
+  to the `--config` TOML so a restart (or SIGHUP) sees the new values.
+  **Applied live** with no restart: `general` (bitrates, `balancer`,
+  `frame_stall_ms`), `adaptive`, `aimd`, `overlay`, `srtla.*`. **Restart-only**
+  (persisted + reported in `restart_required_for`): `sink`, `srt.*` (socket
+  options are fixed at connect time), `pipeline.template`, `scene.config_path`,
+  `control.addr`. `app` serializes `config.set` against SIGHUP reloads with a
+  mutex so the two converge on the same state. Backed by a pure-Go
+  `rpc.ConfigBackend` interface (`Current`/`Path`/`Set`) implemented by the
+  cgo `app`; `internal/config` stays cgo-free.
 
 1. **SRT via a Go-owned socket + terminal `appsink`, not GStreamer `srtsink`** — matches the
    original CtrlIRLCoder/belacoder design **verbatim** (they drain an `appsink` with
@@ -539,6 +552,26 @@ Still open:
 ---
 
 ## 7. Change log
+
+- **2026-11-30 (config writable via RPC):** `config.get` + `config.set` let the
+  operator read and write the whole process configuration over the same
+  JSON-RPC listener. `config.set` is a partial, present-only patch
+  (`layer.set` semantics) that is merged over the running config, re-validated
+  (an invalid set changes nothing), live-applied for the runtime-safe subset
+  (`general`, `adaptive`, `aimd`, `overlay`, `srtla.*`), and persisted back to
+  the `--config` TOML; restart-only keys (`sink`, `srt.*`, `pipeline.template`,
+  `scene.config_path`, `control.addr`) are persisted and returned in
+  `restart_required_for`. New pure-Go surface: `config.Patch` (+ per-table
+  `*Patch` types), `Config.Patch/Clone/Normalize/Save`, standalone
+  `config.RestartKeys`; JSON tags on the config structs so `config.get`
+  serializes the full tree. `rpc.NewServer` now takes a `ConfigBackend`
+  (`Current`/`Path`/`Set`) implemented by the cgo `app`; a mutex serializes
+  `config.set` against SIGHUP reloads so both converge. `general.frame_stall_ms`
+  is now live (atomic in the puller) and the `[overlay]` interval is live
+  (ticker reset) so those `general`/`overlay` keys apply without a restart.
+  Tests: `config` (patch/save/restart/clone), `rpc` (config get/set, disabled
+  backend), `controller` (overlay interval), `cmd` (end-to-end `app.Set`
+  persistence + rejection).
 
 - **2026-11-28 (speed / dedup / readability round 2):** Benchmarks first, then changes, then the
   same benchmarks again; every optimization is in for a measured gain. Branch

@@ -67,8 +67,8 @@ type Puller struct {
 	// last-frame baseline is seeded at Attach so the interval from startup
 	// to the first frame is bounded by the same threshold as a mid-stream
 	// stall.
-	lastFrame atomic.Int64 // monotonic ms of the last pulled frame (0 = none)
-	stallMS   uint64
+	lastFrame atomic.Int64  // monotonic ms of the last pulled frame (0 = none)
+	stallMS   atomic.Uint64 // liveness threshold in ms (0 → DefaultStallMS)
 
 	frames     atomic.Uint64 // cumulative pulled buffers
 	bytesTotal atomic.Uint64 // cumulative pulled bytes
@@ -116,9 +116,20 @@ func Attach(el gst.Element, stallMS uint64) *Puller {
 	if stallMS == 0 {
 		stallMS = DefaultStallMS
 	}
-	p := &Puller{el: el, stallMS: stallMS}
+	p := &Puller{el: el}
+	p.stallMS.Store(stallMS)
 	p.lastFrame.Store(int64(nowMS())) // ADR-0005: bound the time-to-first-frame too
 	return p
+}
+
+// SetStallMS updates the frame-production liveness threshold at runtime
+// (a SIGHUP / config.set change to general.frame_stall_ms). 0 → DefaultStallMS.
+// Thread-safe; the stall check reads the value per call.
+func (p *Puller) SetStallMS(ms uint64) {
+	if ms == 0 {
+		ms = DefaultStallMS
+	}
+	p.stallMS.Store(ms)
 }
 
 // srtBatchSize is the most payload one send carries: 25 full SRT live
@@ -315,7 +326,7 @@ func (p *Puller) Stalled() bool {
 		return false
 	}
 	now := int64(nowMS())
-	return now-last >= int64(p.stallMS)
+	return now-last >= int64(p.stallMS.Load())
 }
 
 // Frames is the cumulative number of buffers pulled from the appsink.

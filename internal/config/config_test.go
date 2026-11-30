@@ -123,6 +123,130 @@ func TestLoadMissingFile(t *testing.T) {
 	}
 }
 
+func TestPatch(t *testing.T) {
+	base := &Config{}
+	base.Normalize()
+	before := base.General.MinBitrateKbps
+	if before != 500 {
+		t.Fatalf("default min = %d, want 500", before)
+	}
+
+	max := 4000
+	bal := "aimd"
+	lat := 3500
+	ovOn := true
+	ip := "203.0.113.9"
+	base.Patch(&Patch{
+		General:  GeneralPatch{MaxBitrateKbps: &max, Balancer: &bal},
+		SRT:      SRTPatch{LatencyMs: &lat},
+		SRTLA:    SRTLAPatch{UplinkIPs: []string{ip}},
+		Overlay:  OverlayPatch{Enabled: &ovOn},
+		Aimd:     AimdPatch{DecrMult: ptr(0.5)},
+	})
+
+	// Patched fields changed...
+	if base.General.MaxBitrateKbps != 4000 {
+		t.Errorf("max = %d, want 4000", base.General.MaxBitrateKbps)
+	}
+	if base.General.Balancer != "aimd" {
+		t.Errorf("balancer = %q, want aimd", base.General.Balancer)
+	}
+	if base.SRT.LatencyMs != 3500 {
+		t.Errorf("latency = %d, want 3500", base.SRT.LatencyMs)
+	}
+	if len(base.SRTLA.UplinkIPs) != 1 || base.SRTLA.UplinkIPs[0] != ip {
+		t.Errorf("uplinks = %v", base.SRTLA.UplinkIPs)
+	}
+	if !base.Overlay.Enabled {
+		t.Errorf("overlay not enabled")
+	}
+	if base.Aimd.DecrMult != 0.5 {
+		t.Errorf("decr_mult = %v, want 0.5", base.Aimd.DecrMult)
+	}
+	// ...unpatched fields kept their previous value.
+	if base.General.MinBitrateKbps != 500 {
+		t.Errorf("min must be unchanged, got %d", base.General.MinBitrateKbps)
+	}
+	if base.Overlay.IntervalMS != 1000 {
+		t.Errorf("overlay interval must be unchanged, got %d", base.Overlay.IntervalMS)
+	}
+}
+
+func TestSaveAndReload(t *testing.T) {
+	c := &Config{}
+	c.Normalize()
+	c.General.MaxBitrateKbps = 7500
+	c.SRT.URI = "srt://10.0.0.9:9000"
+	c.Overlay.Enabled = true
+	c.SRTLA.UplinkIPs = []string{"1.1.1.1", "2.2.2.2"}
+
+	path := filepath.Join(t.TempDir(), "nested", "out.toml")
+	if err := c.Save(path); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+
+	rl, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load(Save): %v", err)
+	}
+	if rl.General.MaxBitrateKbps != 7500 {
+		t.Errorf("round-trip max = %d, want 7500", rl.General.MaxBitrateKbps)
+	}
+	if rl.SRT.URI != "srt://10.0.0.9:9000" {
+		t.Errorf("round-trip uri = %q", rl.SRT.URI)
+	}
+	if !rl.Overlay.Enabled {
+		t.Errorf("round-trip overlay enabled lost")
+	}
+	if len(rl.SRTLA.UplinkIPs) != 2 || rl.SRTLA.UplinkIPs[1] != "2.2.2.2" {
+		t.Errorf("round-trip uplinks = %v", rl.SRTLA.UplinkIPs)
+	}
+}
+
+func TestRestartKeys(t *testing.T) {
+	// Only the runtime-unsafe surface is reported; live keys are not.
+	keys := RestartKeys(&Patch{
+		Sink:          ptr("srt"),
+		SRT:           SRTPatch{LatencyMs: ptr(1)},
+		Pipeline:      PipelinePatch{Template: ptr("p")},
+		Scene:         ScenePatch{ConfigPath: ptr("s")},
+		Control:       ControlPatch{Addr: ptr("0.0.0.0:1")},
+		General:       GeneralPatch{MaxBitrateKbps: ptr(9)},
+		Overlay:       OverlayPatch{Enabled: ptr(true)},
+		SRTLA:         SRTLAPatch{ReceiverHost: ptr("h")},
+	})
+	want := []string{"sink", "srt", "pipeline.template", "scene.config_path", "control.addr"}
+	if len(keys) != len(want) {
+		t.Fatalf("restart keys = %v, want %v", keys, want)
+	}
+	for i := range want {
+		if keys[i] != want[i] {
+			t.Errorf("restart keys[%d] = %q, want %q", i, keys[i], want[i])
+		}
+	}
+	// A pure live patch reports no restart keys.
+	if got := RestartKeys(&Patch{General: GeneralPatch{MaxBitrateKbps: ptr(9)}}); len(got) != 0 {
+		t.Errorf("live-only patch reported restart keys %v", got)
+	}
+}
+
+func TestCloneIsIndependent(t *testing.T) {
+	c := &Config{}
+	c.Normalize()
+	c.SRTLA.UplinkIPs = []string{"1.1.1.1"}
+	d := c.Clone()
+	d.SRTLA.UplinkIPs[0] = "9.9.9.9"
+	d.General.MinBitrateKbps = 1
+	if c.SRTLA.UplinkIPs[0] != "1.1.1.1" {
+		t.Errorf("clone aliased the uplink slice: %v", c.SRTLA.UplinkIPs)
+	}
+	if c.General.MinBitrateKbps != 500 {
+		t.Errorf("clone aliased general: %d", c.General.MinBitrateKbps)
+	}
+}
+
+func ptr[T any](v T) *T { return &v }
+
 func TestSRTLAResolved(t *testing.T) {
 	body := `sink = "srtla"
 [general]

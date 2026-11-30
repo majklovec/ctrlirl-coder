@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -38,6 +39,11 @@ type app struct {
 	puller *gstpull.Puller        // nil: the pipeline has no terminal appsink
 	ctl    *controller.Controller // nil: adaptive loop disabled
 	rpc    *rpc.Controller        // owns the running scene
+
+	// mu serializes config mutations (config.set and SIGHUP reload): a
+	// half-applied change overlapping an identical change would otherwise
+	// leave the runtime and the file out of sync.
+	mu sync.Mutex
 }
 
 func run(o *options) error {
@@ -265,7 +271,7 @@ func (a *app) startAPI(ctx context.Context) (*server.Server, error) {
 		return nil, nil
 	}
 	srv, err := server.New(server.Config{Addr: addr}, map[string]http.Handler{
-		"/rpc":     rpc.NewServer(a.rpc),
+		"/rpc":     rpc.NewServer(a.rpc, a),
 		"/metrics": metrics.Handler(a.metricPoints),
 		"/srtla":   srtlaHandler(a.srtlaSnapshot),
 	})
@@ -372,12 +378,17 @@ func (a *app) reload(ctx context.Context) {
 		return
 	}
 	a.cfg.Store(cfg)
+	a.mu.Lock()
 	if a.ctl != nil {
 		a.ctl.UpdateConfig(cfg)
+	}
+	if a.puller != nil {
+		a.puller.SetStallMS(uint64(cfg.General.FrameStallMS))
 	}
 	if err := a.reloadSink(cfg); err != nil {
 		slog.Error("sink reload failed", "sink", cfg.Sink, "err", err)
 	}
+	a.mu.Unlock()
 	if a.opts.scenePath == "" || !a.cp.HasCompositor() {
 		return
 	}
@@ -420,4 +431,60 @@ func readPipelineText(o *options, cfg *config.Config) (string, error) {
 		return "", fmt.Errorf("pipeline: %w", err)
 	}
 	return string(data), nil
+}
+
+// ConfigBackend — the config.* rpc surface (see rpc.ConfigBackend). The app
+// owns the live config pointer and the runtime handles that consume it, so
+// it is the only place a config change can be applied atomically to both.
+//
+// Runtime-safe keys are applied live; the rest (srt.*, sink, pipeline,
+// scene, control) are persisted and reported as restart-required in the
+// config.set response.
+var _ rpc.ConfigBackend = (*app)(nil)
+
+// Current returns a copy of the in-effect config (see rpc.ConfigBackend).
+func (a *app) Current() *config.Config { return a.cfg.Load().Clone() }
+
+// Path is the on-disk TOML file config.set persists to (see rpc.ConfigBackend).
+func (a *app) Path() string { return a.opts.configPath }
+
+// Set applies a config patch: patch, normalize, validate, live-apply the
+// runtime-safe subset, persist the TOML, and return the set of dotted paths
+// that need a restart (see rpc.ConfigBackend). A failed validation leaves
+// the running config and the file untouched.
+func (a *app) Set(p *config.Patch) ([]string, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	cur := a.cfg.Load()
+	nx := cur.Clone()
+	nx.Patch(p)
+	nx.Normalize()
+	if err := nx.Validate(); err != nil {
+		return nil, err
+	}
+
+	// Live application, in the same order a SIGHUP reload would do it, so a
+	// config.set and a SIGHUP converge on the same state.
+	if a.ctl != nil {
+		a.ctl.UpdateConfig(nx)
+	}
+	if a.puller != nil {
+		a.puller.SetStallMS(uint64(nx.General.FrameStallMS))
+	}
+	if err := a.reloadSink(nx); err != nil {
+		slog.Warn("config.set: srtla sink reload failed", "err", err)
+	}
+
+	a.cfg.Store(nx)
+
+	if path := a.opts.configPath; path != "" {
+		if err := nx.Save(path); err != nil {
+			slog.Error("config.set: persist failed", "path", path, "err", err)
+			return nil, fmt.Errorf("config: persist %s: %w", path, err)
+		}
+	}
+
+	slog.Info("config.set applied", "restart_required", config.RestartKeys(p))
+	return config.RestartKeys(p), nil
 }

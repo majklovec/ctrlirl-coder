@@ -82,6 +82,18 @@ func TestReloadSwitchesBalancer(t *testing.T) {
 	}
 }
 
+func TestOvInterval(t *testing.T) {
+	if d := ovInterval(config.Overlay{IntervalMS: 0}); d != time.Second {
+		t.Errorf("0 interval = %v, want 1s", d)
+	}
+	if d := ovInterval(config.Overlay{IntervalMS: 250}); d != 250*time.Millisecond {
+		t.Errorf("250 interval = %v, want 250ms", d)
+	}
+	if d := ovInterval(config.Overlay{IntervalMS: -5}); d != time.Second {
+		t.Errorf("negative interval = %v, want 1s", d)
+	}
+}
+
 func runController(t *testing.T, src sinks.StatsSource, ap *fakeApplier, d time.Duration) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), d)
