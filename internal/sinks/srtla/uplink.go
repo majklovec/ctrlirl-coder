@@ -124,10 +124,17 @@ func (u *Uplink) SetDest(d *net.UDPAddr) {
 }
 
 // isReceiver reports whether a datagram's source is the receiver endpoint.
+// Only the port is compared: a wildcard-bound SRTLA receiver (bound to
+// 0.0.0.0:port) replies from the local interface it received the packet
+// on, which can differ from the configured receiver_host (e.g.
+// "localhost" resolves to 127.0.0.1, but the reply source is the machine's
+// primary IP). Requiring a full IP match would discard every NGP/REG2/REG3
+// feedback packet in that case, so the sender never sends REG1 and the
+// group registration never completes.
 func (u *Uplink) isReceiver(src netip.AddrPort) bool {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	return u.dest.IsValid() && unmapAddrPort(src) == u.dest
+	return u.dest.IsValid() && src.Port() == u.dest.Port()
 }
 
 // unmapAddrPort normalizes an IPv4-mapped IPv6 address to plain IPv4, so

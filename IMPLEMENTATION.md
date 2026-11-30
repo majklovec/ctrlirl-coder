@@ -359,6 +359,15 @@ peer).
    fabricating data packets without a handshake cannot produce a playable stream. No external
    process or configured `listen_addr` is required. `[srt]` latency, stream ID, passphrase and
    bandwidth cap apply in SRTLA mode, while `[srt].uri` does not.
+9a. **SRTLA feedback is identified by receiver port, not full endpoint.** A
+   wildcard-bound SRTLA receiver replies from the local interface it received
+   the packet on, not necessarily the `receiver_host` the operator configured
+   (e.g. `localhost` → `127.0.0.1`, but the reply source is the machine's
+   primary IP). Matching the reply against the exact configured endpoint
+   discarded every `REG_NGP` and the group-creating `REG1` was never sent — a
+   real `srtla_rec` then rejected the bootstrap `REG2` with "No group found"
+   forever. `Uplink.isReceiver` therefore compares only the port; the source
+   address is used solely for routing. See the 2026-11-30 change-log entry.
 10. **Native SRT library is the CERALIVE fork, not stock Haivision SRT.** The
     `haivision/srtgo` Go module is still the cgo wrapper (its API is unchanged), but the native
     `libsrt.so.1.5` it links is now the [CERALIVE fork](https://github.com/CERALIVE/srt) (a SRT
@@ -552,6 +561,25 @@ Still open:
 ---
 
 ## 7. Change log
+
+- **2026-11-30 (SRTLA handshake fix — receiver reply from a different local IP):**
+  The SRTLA registration never completed against a real `srtla_rec`: the
+  sender's bootstrap `REG2` was rejected with `REG_NGP` ("No group found")
+  every second and the data path stopped with `no available receiver`
+  (`bytes_sent=0`). Root cause: `Uplink.isReceiver` required the receiver's
+  reply to come from the *exact* configured endpoint (`receiver_host` +
+  port). A wildcard-bound receiver (`*:5000`) replies from the local
+  interface it received the packet on — e.g. `192.168.1.136:5000` while
+  `receiver_host = "localhost"` resolves to `127.0.0.1:5000` — so every
+  `REG_NGP` was dropped as "unexpected address", `startRegistration` never
+  fired, and the group-creating `REG1` was never sent. Fix: `isReceiver`
+  matches on **port** (the receiver's port is its identity); the reply
+  source address is only used to route feedback back, which already went
+  through the sender's own socket. Regression test
+  `TestRegistrationDifferentReplyIP`. Verified end-to-end:
+  `coder →(SRTLA)→ srtla_rec →(SRT:4001)→ srtsrc → capture.ts` now
+  delivers a valid MPEG-TS (`0x47` sync on every 188-byte packet),
+  `bytes_sent` climbing, receiver reports the group/weight at full BW.
 
 - **2026-11-30 (config writable via RPC):** `config.get` + `config.set` let the
   operator read and write the whole process configuration over the same

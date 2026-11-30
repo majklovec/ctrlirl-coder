@@ -127,10 +127,19 @@ func TestIntegrationAgainstSRTLARec(t *testing.T) {
 	time.Sleep(500 * time.Millisecond)
 
 	// Run our sender against the rec's SRTLA port.
+	// Use the machine's primary LAN IP as the uplink so the rec (wildcard
+	// bound) replies from that interface, not 127.0.0.1 — the exact
+	// topology that broke group registration when isReceiver matched the
+	// full endpoint (TestRegistrationDifferentReplyIP unit-covers isReceiver;
+	// this proves the real rec completes the handshake in that topology).
+	enp := os.Getenv("SRTLA_RECIPIECE_UPLINK_IP")
+	if enp == "" {
+		enp = "127.0.0.1"
+	}
 	cfg := &Config{
 		ReceiverHost: "127.0.0.1",
 		ReceiverPort: srtlaPort,
-		UplinkIPs:    []string{"127.0.0.1"},
+		UplinkIPs:    []string{enp},
 		Mode:         ModeEnhanced,
 	}
 	snd, err := New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)

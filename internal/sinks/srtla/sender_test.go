@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"fmt"
 	"log/slog"
 	"net"
+	"net/netip"
 	"testing"
 	"time"
 )
@@ -503,5 +505,57 @@ func TestSenderFatalFailoverClosesUplinks(t *testing.T) {
 	case <-s.done:
 	default:
 		t.Fatal("fatal failover did not stop Run")
+	}
+}
+
+// TestRegistrationDifferentReplyIP verifies the sender accepts receiver
+// feedback coming from a local address other than the configured
+// receiver_host. A wildcard-bound receiver replies from the interface it
+// received data on (e.g. 127.0.0.2 while configured as "localhost" →
+// 127.0.0.1); discarding that NGP would stall the handshake at REG2.
+func TestRegistrationDifferentReplyIP(t *testing.T) {
+	cfg := &Config{
+		ReceiverHost:  "127.0.0.1",
+		ReceiverPort:  1,
+		UplinkIPs:     []string{"127.0.0.1"},
+		Mode:          ModeClassic,
+		ConnTimeoutMs: 4000,
+	}
+	s, err := New(cfg, slog.Default(), time.Now)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	u := s.uplinks[0]
+
+	// Receiver listening socket (the destination the sender believes in).
+	recv := newLocalUDP(t)
+	upSock, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.ParseIP("127.0.0.1")})
+	if err != nil {
+		t.Fatalf("uplink sock: %v", err)
+	}
+	u.SetConn(upSock)
+	u.SetDest(udpAddr(recv.LocalAddr()))
+
+	// The receiver replies from a different loopback IP, same port
+	// (wildcard-bound listeners do this).
+	otherIP := "127.0.0.2"
+	srcAp := netip.MustParseAddrPort(otherIP + ":" + fmt.Sprint(udpAddr(recv.LocalAddr()).Port))
+	if !u.isReceiver(srcAp) {
+		t.Fatalf("isReceiver = false for same-port reply from %s", otherIP)
+	}
+
+	// NGP from that address must be accepted (triggers REG1).
+	s.handleFeedback(u, []byte{0x92, 0x11})
+	if s.pendingReg2 == nil {
+		t.Fatalf("after NGP from alias IP: pendingReg2 not set")
+	}
+	reg1 := readDatagram(t, recv, 2*time.Second)
+	if Type(reg1) != TypeREG1 {
+		t.Fatalf("REG1 type = %#04x, want %#04x", Type(reg1), TypeREG1)
+	}
+
+	// Off-port feedback is still ignored.
+	if u.isReceiver(netip.MustParseAddrPort(otherIP + ":9999")) {
+		t.Fatalf("isReceiver = true for mismatched port")
 	}
 }
