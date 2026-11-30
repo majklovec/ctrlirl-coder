@@ -1,3 +1,16 @@
+# [1.6.0](https://github.com/majklovec/ctrlirl-coder/compare/v1.5.0...v1.6.0) (2026-11-30)
+
+
+### Bug Fixes
+
+* **pipeline:** sync appsink to clock ([789c0cc](https://github.com/majklovec/ctrlirl-coder/commit/789c0cc0521eea0c3aff3176eca3bfb14f2f0862))
+* **srtla:** accept receiver feedback from any local IP (port match) ([b233bc1](https://github.com/majklovec/ctrlirl-coder/commit/b233bc103b38ba3ddb57374ea6b828f06ba10577))
+
+
+### Features
+
+* **api:** add config get/set RPC ([c7f5fc5](https://github.com/majklovec/ctrlirl-coder/commit/c7f5fc559d337aac41a3a62056c73dfbd1cb6636))
+
 # [1.5.0](https://github.com/majklovec/ctrlirl-coder/compare/v1.4.0...v1.5.0) (2026-11-29)
 
 
