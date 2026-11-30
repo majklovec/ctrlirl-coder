@@ -137,11 +137,11 @@ func TestPatch(t *testing.T) {
 	ovOn := true
 	ip := "203.0.113.9"
 	base.Patch(&Patch{
-		General:  GeneralPatch{MaxBitrateKbps: &max, Balancer: &bal},
-		SRT:      SRTPatch{LatencyMs: &lat},
-		SRTLA:    SRTLAPatch{UplinkIPs: []string{ip}},
-		Overlay:  OverlayPatch{Enabled: &ovOn},
-		Aimd:     AimdPatch{DecrMult: ptr(0.5)},
+		General: GeneralPatch{MaxBitrateKbps: &max, Balancer: &bal},
+		SRT:     SRTPatch{LatencyMs: &lat},
+		SRTLA:   SRTLAPatch{UplinkIPs: []string{ip}},
+		Overlay: OverlayPatch{Enabled: &ovOn},
+		Aimd:    AimdPatch{DecrMult: ptr(0.5)},
 	})
 
 	// Patched fields changed...
@@ -206,14 +206,14 @@ func TestSaveAndReload(t *testing.T) {
 func TestRestartKeys(t *testing.T) {
 	// Only the runtime-unsafe surface is reported; live keys are not.
 	keys := RestartKeys(&Patch{
-		Sink:          ptr("srt"),
-		SRT:           SRTPatch{LatencyMs: ptr(1)},
-		Pipeline:      PipelinePatch{Template: ptr("p")},
-		Scene:         ScenePatch{ConfigPath: ptr("s")},
-		Control:       ControlPatch{Addr: ptr("0.0.0.0:1")},
-		General:       GeneralPatch{MaxBitrateKbps: ptr(9)},
-		Overlay:       OverlayPatch{Enabled: ptr(true)},
-		SRTLA:         SRTLAPatch{ReceiverHost: ptr("h")},
+		Sink:     ptr("srt"),
+		SRT:      SRTPatch{LatencyMs: ptr(1)},
+		Pipeline: PipelinePatch{Template: ptr("p")},
+		Scene:    ScenePatch{ConfigPath: ptr("s")},
+		Control:  ControlPatch{Addr: ptr("0.0.0.0:1")},
+		General:  GeneralPatch{MaxBitrateKbps: ptr(9)},
+		Overlay:  OverlayPatch{Enabled: ptr(true)},
+		SRTLA:    SRTLAPatch{ReceiverHost: ptr("h")},
 	})
 	want := []string{"sink", "srt", "pipeline.template", "scene.config_path", "control.addr"}
 	if len(keys) != len(want) {
