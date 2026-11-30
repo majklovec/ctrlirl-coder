@@ -9,8 +9,8 @@ import (
 )
 
 // The constants below mirror src/core/bitrate_control.{h,c} of the original
-// ctrlirl_coder exactly. Do not "clean them up" — the adaptive behaviour is the
-// contract.
+// ctrlirl_coder. Precision and loss-recovery deviations are documented in
+// IMPLEMENTATION.md.
 const (
 	bitrateIncrMin     = 30 * 1000  // BITRATE_INCR_MIN
 	bitrateDecrMin     = 100 * 1000 // BITRATE_DECR_MIN
@@ -63,7 +63,7 @@ type Adaptive struct {
 
 	// RTT tracking.
 	rttAvg, rttMin, rttJitter, rttAvgDelta float64
-	prevRTT                                int
+	prevRTT                                float64
 
 	// Throughput tracking (bps).
 	throughput float64
@@ -123,7 +123,7 @@ func (a *Adaptive) Next(currentBPS int, s sinks.Stats, p Params) int {
 	a.updateParams(p)
 
 	bs := s.SendBufferBytes
-	rttInt := int(s.RTT)
+	rtt := s.RTT
 	timestamp := s.TimestampMs
 
 	// --- Packet loss tracking ---
@@ -132,7 +132,8 @@ func (a *Adaptive) Next(currentBPS int, s sinks.Stats, p Params) int {
 	a.prevPktLoss = s.PktSndLossTotal
 	a.prevPktRetrans = s.PktRetransTotal
 
-	if lossDelta > 0 || retransDelta > 0 {
+	newPacketLoss := lossDelta > 0 || retransDelta > 0
+	if newPacketLoss {
 		a.lossRate = a.lossRate*emaLoss + float64(lossDelta+retransDelta)*emaLossNew
 	} else {
 		a.lossRate *= emaLoss
@@ -168,12 +169,12 @@ func (a *Adaptive) Next(currentBPS int, s sinks.Stats, p Params) int {
 	} else {
 		a.rttAvg = a.rttAvg*emaSlow + emaFast*s.RTT
 	}
-	deltaRTT := s.RTT - float64(a.prevRTT)
+	deltaRTT := rtt - a.prevRTT
 	a.rttAvgDelta = a.rttAvgDelta*emaRTTDelta + deltaRTT*emaRTTDeltaNew
-	a.prevRTT = rttInt
+	a.prevRTT = rtt
 
 	a.rttMin *= rttMinDrift
-	if rttInt != rttIgnoreValue && s.RTT < a.rttMin && a.rttAvgDelta < 1.0 {
+	if rtt != rttIgnoreValue && rtt < a.rttMin && a.rttAvgDelta < 1.0 {
 		a.rttMin = s.RTT
 	}
 
@@ -195,28 +196,28 @@ func (a *Adaptive) Next(currentBPS int, s sinks.Stats, p Params) int {
 	branch := "hold"
 	switch {
 	case bitrate > int64(a.minBR) &&
-		(rttInt >= a.latency/3 || int64(bs) > bsTh3):
+		(rtt >= float64(a.latency)/3 || int64(bs) > bsTh3):
 		// Emergency: drop to minimum.
 		bitrate = int64(a.minBR)
 		a.nextDecr = timestamp + uint64(a.decrInterval)
 		branch = "emergency"
 
 	case timestamp > a.nextDecr &&
-		(rttInt > a.latency/5 || int64(bs) > bsTh2 || pktLossCongestion):
-		// Heavy congestion: fast decrease.
+		(rtt > float64(a.latency)/5 || int64(bs) > bsTh2 || (newPacketLoss && pktLossCongestion)):
+		// Old loss delays recovery, but only fresh loss warrants another drop.
 		bitrate -= int64(a.decrStep) + bitrate/bitrateDecrScale
 		a.nextDecr = timestamp + uint64(a.decrFastMS)
 		branch = "heavy"
 
 	case timestamp > a.nextDecr &&
-		(int64(rttInt) > int64(rttThMax) || int64(bs) > bsTh1):
+		(rtt > rttThMax || int64(bs) > bsTh1):
 		// Light congestion: slow decrease.
 		bitrate -= int64(a.decrStep)
 		a.nextDecr = timestamp + uint64(a.decrInterval)
 		branch = "light"
 
 	case timestamp > a.nextIncr &&
-		int64(rttInt) < int64(rttThMin) && a.rttAvgDelta < rttStableDelta && !pktLossCongestion:
+		rtt < rttThMin && a.rttAvgDelta < rttStableDelta && !pktLossCongestion:
 		// Stable: increase.
 		bitrate += int64(a.incrStep) + bitrate/bitrateIncrScale
 		a.nextIncr = timestamp + uint64(a.incrInterval)
@@ -225,7 +226,7 @@ func (a *Adaptive) Next(currentBPS int, s sinks.Stats, p Params) int {
 	// Guarded: this build runs with debug logging off, and the 11
 	// attributes are formatted eagerly (Next is on the 500 ms tick).
 	if slog.Default().Enabled(context.Background(), slog.LevelDebug) {
-		slog.Debug("adaptive", "branch", branch, "bs", bs, "bsTh1", bsTh1, "bsTh2", bsTh2, "bsTh3", bsTh3, "rtt", rttInt, "rttThMin", rttThMin, "rttThMax", rttThMax, "thr_mbps", a.throughput/1e6, "bsAvg", a.bsAvg, "bsJit", a.bsJitter)
+		slog.Debug("adaptive", "branch", branch, "bs", bs, "bsTh1", bsTh1, "bsTh2", bsTh2, "bsTh3", bsTh3, "rtt", rtt, "rttThMin", rttThMin, "rttThMax", rttThMax, "thr_mbps", a.throughput/1e6, "bsAvg", a.bsAvg, "bsJit", a.bsJitter)
 	}
 
 	bitrate = max(min(bitrate, int64(a.maxBR)), int64(a.minBR))

@@ -489,6 +489,10 @@ func New(name string, p Params) Balancer  // "adaptive" | "fixed" | "aimd"
 - **`Adaptive`**: mirrors original `balancer_adaptive.c`. Rules (approximate — reverse-engineer from original; required behavior is preserved):
     - If `loss > highThreshold` or `RTT > highRTT` → decrease by up to 10%.
     - If `loss < lowThreshold` and `RTT < lowRTT` → increase by up to 5%.
+    - Loss-only decreases require fresh loss/retransmission counter deltas;
+      historical loss may delay increases, but must not repeatedly lower a healthy link.
+    - Preserve fractional-millisecond RTT history and comparisons so sub-millisecond
+      links can recover after congestion. See `IMPLEMENTATION.md` deviations §4 #17.
     - Clamp to `[min, max]`.
 - **`AIMD`**: additive increase (+50 kbps / interval), multiplicative decrease (×0.7 on loss > threshold).
 

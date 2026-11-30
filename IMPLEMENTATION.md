@@ -463,6 +463,12 @@ peer).
     pacer was removed on 2026-11-30: it slowed the combined audio/video TS and starved
     receiver audio despite zero network loss. Native timestamp pacing preserves 1x VOD
     playback and follows segment/clock changes without depending on bitrate.
+17. **Adaptive loss recovery requires fresh loss for another decrease.** A decaying
+    loss/retransmission EMA still blocks increases, but cannot trigger repeated
+    loss-only decreases when cumulative counters stop changing. RTT and buffer
+    congestion remain independently actionable. RTT history and comparisons retain
+    fractional milliseconds; truncating the previous RTT fabricated a positive
+    slope on healthy sub-millisecond links and prevented recovery.
 
 ## 5. What remains (next work)
 
@@ -578,6 +584,21 @@ Still open:
 ---
 
 ## 7. Change log
+
+- **2026-11-30 (adaptive localhost/SRTLA bitrate collapse):** Replayed the user's
+  281-packet loss/retransmission burst with RTT around 0.068 ms and a draining
+  send buffer. The old algorithm repeatedly decreased on the same historical
+  loss, reaching the 300 kbit/s floor; integer previous-RTT tracking then
+  prevented increases after loss decayed. Loss-only decreases now require a
+  fresh counter delta, and RTT tracking/threshold comparisons use float64.
+  Regression tests cover the captured buffer/RTT sequence, isolated burst
+  recovery, sub-millisecond recovery, and sustained loss/RTT/buffer congestion.
+  Verified with race-enabled balancer/controller tests and `make dist-amd64`.
+  A 70-second stream using the supplied 1080p30 H.264/Opus pipeline, enhanced
+  SRTLA, 2000 ms latency and a LAN-IP uplink stayed at 3000 kbit/s across
+  137 decisions and delivered 28.6 MB. Direct-SRT streaming/shutdown smoke
+  passed. Separately, SRTLA SIGINT shutdown required timeout's forced kill
+  (exit 137); shutdown behavior is outside this bitrate fix.
 
 - **2026-11-30 (SRTLA handshake fix — receiver reply from a different local IP):**
   The SRTLA registration never completed against a real `srtla_rec`: the
