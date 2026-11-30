@@ -1,3 +1,10 @@
+## [1.6.1](https://github.com/majklovec/ctrlirl-coder/compare/v1.6.0...v1.6.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* **adaptive:** prevent stale loss collapse ([7e128c5](https://github.com/majklovec/ctrlirl-coder/commit/7e128c575cae20b081ef3bd42db10aedc9a95219))
+
 # [1.6.0](https://github.com/majklovec/ctrlirl-coder/compare/v1.5.0...v1.6.0) (2026-11-30)
 
 
