@@ -153,7 +153,9 @@ jobs:
                     gstreamer1.0-libav gstreamer1.0-x
 
             - name: Build amd64 binary (CERALIVE bundle + embedded identity)
-              run: make dist-amd64
+              # VERSION stamps the semver tag into the binary (--version /
+              # system.version); docs-only pushes fall back to 0.9.<run>.
+              run: make dist-amd64 VERSION="${DEB_VERSION#v}"
 
             - name: Vet + test (full suite against the fork)
               run: |
@@ -274,7 +276,9 @@ jobs:
                     CGO_CFLAGS="-I$BUNDLE/include" \
                     RPATH='$ORIGIN' \
                     CGO_LDFLAGS="-L$BUNDLE/lib -lsrt -Wl,-rpath,$RPATH -Wl,--enable-new-dtags" \
-                    go build -ldflags "-X ctrlirl-coder/internal/sinks/srt.ceraliveLibSHA256=$sha -X ctrlirl-coder/internal/sinks/srt.ceraliveSourceSHA=$src" \
+                    # ${DEB_VERSION#v} stamps the semver into the binary
+                    # (--version / system.version).
+                    go build -ldflags "-X ctrlirl-coder/internal/sinks/srt.ceraliveLibSHA256=$sha -X ctrlirl-coder/internal/sinks/srt.ceraliveSourceSHA=$src -X ctrlirl-coder/internal/version.Version=${DEB_VERSION#v}" \
                     -o bin/ctrlirl-coder-linux-arm64 ./cmd/ctrlirl-coder
                   libfile=$(sed -n 's/.*"lib_file": "\([^"]*\)".*/\1/p' "$BUNDLE/build.json")
                   cp "$BUNDLE/$libfile" bin/arm64-libsrt.so.1.5

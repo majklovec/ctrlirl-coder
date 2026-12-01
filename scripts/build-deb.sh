@@ -75,6 +75,33 @@ case "$ARCH" in amd64 | arm64) : ;; *)
 	;;
 esac
 
+# Version: explicit --version > git describe (tag or short head) > 0.1.0.
+# Sanitised to package-legal characters; the leading "v" is stripped.
+# Resolved up front so every build path below stamps the binary with it
+# (--version / system.version), not just the package metadata.
+if [ -z "$VERSION" ]; then
+	if git -C "$ROOT" describe --tags --always 2>/dev/null | grep -q .; then
+		VERSION="$(git -C "$ROOT" describe --tags --always | tr '/' '-' | tr -cd 'A-Za-z0-9.+-')"
+	else
+		VERSION="0.1.0"
+	fi
+fi
+VERSION="${VERSION#v}"
+# APP_VERSION is the raw semver stamped into the binary. The dpkg-specific
+# tweaks below (digit prefix, debian revision) apply to the package only.
+APP_VERSION="$VERSION"
+# dpkg requires the version to start with a digit; a bare git sha (untagged
+# repo) does not — prefix it.
+case "$VERSION" in
+[0-9]*) : ;;
+*) VERSION="0.$VERSION" ;;
+esac
+# Debian wants a -revision; append one when absent.
+case "$VERSION" in
+*-*) : ;;
+*) VERSION="${VERSION}-1" ;;
+esac
+
 # Artifact source. Host arch: the bin/ dist outputs (make dist-<arch>).
 # Cross arch: native cross-compile on the host when the toolchain is present
 # (fast, deterministic); otherwise fall back to the Docker buildx image,
@@ -106,7 +133,7 @@ elif [ "$ARCH" = "arm64" ] && command -v aarch64-linux-gnu-g++ >/dev/null 2>&1; 
 		CGO_ENABLED=1 GOOS=linux GOARCH=arm64 CC=aarch64-linux-gnu-gcc \
 		CGO_CFLAGS="-I$BUNDLE/include" \
 		CGO_LDFLAGS="-L$BUNDLE/lib -lsrt -Wl,-rpath,\$ORIGIN -Wl,--enable-new-dtags" \
-		go build -ldflags "-X ctrlirl-coder/internal/sinks/srt.ceraliveLibSHA256=$sha -X ctrlirl-coder/internal/sinks/srt.ceraliveSourceSHA=$src" \
+		go build -ldflags "-X ctrlirl-coder/internal/sinks/srt.ceraliveLibSHA256=$sha -X ctrlirl-coder/internal/sinks/srt.ceraliveSourceSHA=$src -X ctrlirl-coder/internal/version.Version=$APP_VERSION" \
 		-o "$EXTRACT/ctrlirl-coder" ./cmd/ctrlirl-coder
 	libfile="$(sed -n 's/.*"lib_file": "\([^"]*\)".*/\1/p' "$BUNDLE/build.json")"
 	cp "$BUNDLE/$libfile" "$EXTRACT/libsrt.so.1.5"
@@ -127,10 +154,10 @@ else
 	CTRIMG="ctrlirl-coder:$ARCH-cross"
 	if [ "$HOST_ARCH" = "arm64" ]; then
 		echo "building $CTRIMG (native arm64)…"
-		docker build --target cross -t "$CTRIMG" "$ROOT"
+		docker build --target cross --build-arg VERSION="$APP_VERSION" -t "$CTRIMG" "$ROOT"
 	else
 		echo "building $CTRIMG (amd64 host -> arm64 cross stage)…"
-		docker build --target cross -t "$CTRIMG" "$ROOT"
+		docker build --target cross --build-arg VERSION="$APP_VERSION" -t "$CTRIMG" "$ROOT"
 	fi
 	CTR="$(docker create "$CTRIMG")"
 	EXTRACT="$(mktemp -d)"
@@ -142,29 +169,6 @@ else
 	SRTLIB="$EXTRACT/libsrt.so.1.5"
 	BJSON="$EXTRACT/build.json"
 fi
-
-# Version: explicit > git describe (tag or short head) > 0.1.0. Sanitised to
-# Debian-version-legal characters (alphanumerics, '.', '+', '-').
-if [ -z "$VERSION" ]; then
-	if git -C "$ROOT" describe --tags --always 2>/dev/null | grep -q .; then
-		VERSION="$(git -C "$ROOT" describe --tags --always | tr '/' '-' | tr -cd 'A-Za-z0-9.+-')"
-	else
-		VERSION="0.1.0"
-	fi
-fi
-# Strip a leading "v" (git tags are v-prefixed; dpkg versions are not).
-VERSION="${VERSION#v}"
-# dpkg requires the version to start with a digit; a bare git sha (untagged
-# repo) does not — prefix it.
-case "$VERSION" in
-[0-9]*) : ;;
-*) VERSION="0.$VERSION" ;;
-esac
-# Debian wants a -revision; append one when absent.
-case "$VERSION" in
-*-*) : ;;
-*) VERSION="${VERSION}-1" ;;
-esac
 
 # Debian package name is lowercase, no arch suffix.
 PKG="ctrlirl-coder"

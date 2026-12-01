@@ -614,6 +614,21 @@ Still open:
 
 ## 7. Change log
 
+- **2026-12-01 (version surface + release stamping):** New pure-Go
+  `internal/version` package is the single source of truth for the release
+  version. `--version` prints only the version string and exits 0. The API
+  gained `system.version` (returns the version string) and `system.status` now
+  includes `version`. `RPC.md` table and usage text updated.
+  `version.Version` is a `var` so the semantic-release pipeline stamps the
+  exact tag into every shipped binary at link time
+  (`-X ctrlirl-coder/internal/version.Version=<semver>`): the Makefile takes
+  `VERSION=` (dist-amd64 + `docker-arm64` → `--build-arg`), the Dockerfile both
+  build stages take `ARG VERSION`, and `scripts/build-deb.sh` resolves the
+  version up front (`--version` > git describe > 0.1.0) and stamps the
+  cross-compiled / Docker-built binaries as well. The CI dist jobs pass
+  `${DEB_VERSION#v}` (the `new_tag`, or `0.9.<run>` on docs-only pushes).
+  Bare builds without a stamp keep the source fallback.
+
 - **2026-11-30 (adaptive localhost/SRTLA bitrate collapse):** Replayed the user's
   281-packet loss/retransmission burst with RTT around 0.068 ms and a draining
   send buffer. The old algorithm repeatedly decreased on the same historical

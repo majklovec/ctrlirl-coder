@@ -18,6 +18,7 @@ import (
 
 	"ctrlirl-coder/internal/config"
 	"ctrlirl-coder/internal/scene"
+	"ctrlirl-coder/internal/version"
 )
 
 // JSON-RPC 2.0 error codes (spec §3.1) plus the application range.
@@ -94,8 +95,9 @@ const maxRequestLine = 4 * 1024 * 1024
 // methodTable maps the JSON-RPC method names to their handlers.
 func (s *Server) methodTable() map[string]handler {
 	return map[string]handler{
-		"system.ping":   func(json.RawMessage) (any, *errorObj) { return "pong", nil },
-		"system.status": func(json.RawMessage) (any, *errorObj) { return s.status(), nil },
+		"system.ping":    func(json.RawMessage) (any, *errorObj) { return "pong", nil },
+		"system.status":  func(json.RawMessage) (any, *errorObj) { return s.status(), nil },
+		"system.version": func(json.RawMessage) (any, *errorObj) { return version.Version, nil },
 		"config.get":    method(s.configGet),
 		"config.set":    method(s.configSet),
 		"scene.get":     func(json.RawMessage) (any, *errorObj) { return s.ctl.Current(), nil },
@@ -236,9 +238,10 @@ func (s *Server) status() map[string]any {
 		})
 	}
 	return map[string]any{
-		"scene":  cur.Name,
-		"layers": layers,
-		"scenes": s.ctl.SceneNames(),
+		"version": version.Version,
+		"scene":   cur.Name,
+		"layers":  layers,
+		"scenes":  s.ctl.SceneNames(),
 	}
 }
 

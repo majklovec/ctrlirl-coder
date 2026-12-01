@@ -40,6 +40,9 @@ WORKDIR /src
 COPY . /src
 
 ARG TARGETARCH
+# App version stamped into the binary (--version / system.version). Empty
+# keeps the Go source fallback.
+ARG VERSION=""
 # CERALIVE SRT bundle in its own step: cached per platform, re-runs only
 # when scripts/build-ceralive-srt.sh or vendor/SRT change.
 RUN set -eux; \
@@ -56,10 +59,11 @@ RUN set -eux; \
     # substitution — `$(printf ...)` is left for the shell: ORIGIN ends the
     # step as literal "$ORIGIN".
     ORIGIN="$(printf '%s' '$')ORIGIN"; \
+    VFLAG=""; [ -n "${VERSION}" ] && VFLAG="-X ctrlirl-coder/internal/version.Version=${VERSION}"; \
     CGO_ENABLED=1 \
       CGO_CFLAGS="-I${BUNDLE}/include" \
       CGO_LDFLAGS="-L${BUNDLE}/lib -lsrt -Wl,-rpath,${ORIGIN} -Wl,--enable-new-dtags" \
-      go build -ldflags "-X ctrlirl-coder/internal/sinks/srt.ceraliveLibSHA256=${sha} -X ctrlirl-coder/internal/sinks/srt.ceraliveSourceSHA=${src}" \
+      go build -ldflags "-X ctrlirl-coder/internal/sinks/srt.ceraliveLibSHA256=${sha} -X ctrlirl-coder/internal/sinks/srt.ceraliveSourceSHA=${src} ${VFLAG}" \
       -o /out/ctrlirl-coder ./cmd/ctrlirl-coder; \
     libfile=$(sed -n 's/.*"lib_file": "\([^"]*\)".*/\1/p' "${BUNDLE}/build.json"); \
     cp "${BUNDLE}/${libfile}" /out/libsrt.so.1.5; \
@@ -84,6 +88,9 @@ RUN set -eux; \
 WORKDIR /src
 COPY . /src
 
+# App version stamped into the binary (see the native build stage).
+ARG VERSION=""
+
 RUN set -eux; \
     bash scripts/build-ceralive-srt.sh --arch arm64 --out /src/.build/ceralive-srt/arm64
 
@@ -93,6 +100,7 @@ RUN set -eux; \
     src=$(sed -n 's/.*"source_sha": "\([0-9a-f]*\)".*/\1/p' "${BUNDLE}/build.json"); \
     [ -n "${sha}" ] && [ -n "${src}" ]; \
     ORIGIN="$(printf '%s' '$')ORIGIN"; \
+    VFLAG=""; [ -n "${VERSION}" ] && VFLAG="-X ctrlirl-coder/internal/version.Version=${VERSION}"; \
     # PKG_CONFIG_PATH: cgo runs `pkg-config gstreamer-1.0/glib-2.0` per
     # directive — pointed at the arm64 .pc files. Explicit CGO_CFLAGS/
     # LDFLAGS add the arch include/lib dirs on top (public headers are
@@ -103,7 +111,7 @@ RUN set -eux; \
       GOOS=linux GOARCH=arm64 CC=aarch64-linux-gnu-gcc \
       CGO_CFLAGS="-I${BUNDLE}/include -I/usr/include/glib-2.0 -I/usr/lib/aarch64-linux-gnu/glib-2.0/include" \
       CGO_LDFLAGS="-L${BUNDLE}/lib -L/usr/lib/aarch64-linux-gnu -lsrt -Wl,-rpath,${ORIGIN} -Wl,--enable-new-dtags" \
-      go build -ldflags "-X ctrlirl-coder/internal/sinks/srt.ceraliveLibSHA256=${sha} -X ctrlirl-coder/internal/sinks/srt.ceraliveSourceSHA=${src}" \
+      go build -ldflags "-X ctrlirl-coder/internal/sinks/srt.ceraliveLibSHA256=${sha} -X ctrlirl-coder/internal/sinks/srt.ceraliveSourceSHA=${src} ${VFLAG}" \
       -o /out/ctrlirl-coder ./cmd/ctrlirl-coder; \
     libfile=$(sed -n 's/.*"lib_file": "\([^"]*\)".*/\1/p' "${BUNDLE}/build.json"); \
     cp "${BUNDLE}/${libfile}" /out/libsrt.so.1.5; \

@@ -44,10 +44,11 @@ $ curl -s -X POST 127.0.0.1:8899/rpc -H 'Content-Type: application/json' \
 
 ### System
 
-| Method          | Params | Result                                                   |
-| --------------- | ------ | -------------------------------------------------------- |
-| `system.ping`   | —      | `"pong"`                                                 |
-| `system.status` | —      | `{scene, layers: [{id, type, zorder, filters}], scenes}` |
+| Method           | Params | Result                                                      |
+| ---------------- | ------ | ----------------------------------------------------------- |
+| `system.ping`    | —      | `"pong"`                                                    |
+| `system.status`  | —      | `{version, scene, layers: [{id, type, zorder, filters}], scenes}` |
+| `system.version` | —      | version string (e.g. `"1.7.1"`); same value as `--version`  |
 
 ### Scene
 

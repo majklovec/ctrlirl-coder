@@ -18,6 +18,7 @@ import (
 	"ctrlirl-coder/internal/config"
 	"ctrlirl-coder/internal/scene"
 	"ctrlirl-coder/internal/server"
+	"ctrlirl-coder/internal/version"
 )
 
 // recApplier records every operation the controller pushes (scene.Applier).
@@ -201,6 +202,9 @@ func TestRPCFullFlow(t *testing.T) {
 	}
 	if r := rw.call(t, next(), "system.status", "null"); r["result"] == nil {
 		t.Fatal("status: no result")
+	}
+	if r := rw.call(t, next(), "system.version", "null"); r["result"] != version.Version {
+		t.Fatalf("system.version = %v, want %q", r["result"], version.Version)
 	}
 
 	// Load a scene with two layers.

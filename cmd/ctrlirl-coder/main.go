@@ -12,16 +12,19 @@ import (
 	"log/slog"
 	"os"
 	"strings"
+
+	"ctrlirl-coder/internal/version"
 )
 
 type options struct {
-	configPath string
-	scenePath  string
-	pipeline   string
-	dryRun     bool
-	apiAddr    string
-	avDelayMS  int
-	unmanaged  bool
+	configPath  string
+	scenePath   string
+	pipeline    string
+	dryRun      bool
+	apiAddr     string
+	avDelayMS   int
+	unmanaged   bool
+	showVersion bool
 }
 
 func parseFlags(args []string) (*options, error) {
@@ -35,6 +38,7 @@ func parseFlags(args []string) (*options, error) {
 	fs.StringVar(&o.apiAddr, "api-addr", "", "listen address for the shared HTTP API (JSON-RPC + /metrics; overrides [control] addr)")
 	fs.IntVar(&o.avDelayMS, "av-delay-ms", 0, "A/V delay in milliseconds (positive delays audio, negative delays video)")
 	fs.BoolVar(&o.unmanaged, "unmanaged-bitrate", false, "allow a pipeline without a controllable video encoder and leave bitrate unchanged")
+	fs.BoolVar(&o.showVersion, "version", false, "print the version and exit")
 	if err := fs.Parse(args); err != nil {
 		return nil, err
 	}
@@ -56,7 +60,8 @@ func usage() {
   --api-addr  listen address for the shared HTTP API (e.g. 127.0.0.1:8899)
   --av-delay-ms         positive delays audio at a_delay, negative delays video at v_delay
   --unmanaged-bitrate   keep the pipeline's bitrate; no named video encoder required
-  --dry-run   validate config, scene and pipeline contract, then exit (pure Go)`)
+  --dry-run   validate config, scene and pipeline contract, then exit (pure Go)
+  --version   print the version and exit`)
 }
 
 // pipelineContract checks the template text for the elements the contract
@@ -126,6 +131,10 @@ func main() {
 			return
 		}
 		os.Exit(2)
+	}
+	if o.showVersion {
+		fmt.Println(version.Version)
+		return
 	}
 	if err := run(o); err != nil {
 		slog.Error("fatal", "err", err)

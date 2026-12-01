@@ -32,6 +32,10 @@ func TestAppFlags(t *testing.T) {
 	if _, err := parseFlags([]string{"--av-delay-ms", "2001"}); err == nil {
 		t.Fatal("out-of-range delay accepted")
 	}
+	o, err = parseFlags([]string{"--version"})
+	if err != nil || !o.showVersion {
+		t.Fatalf("parseFlags(--version) = %+v, %v", o, err)
+	}
 }
 
 // TestAppSetPersists drives the ConfigBackend impl end to end: a live key

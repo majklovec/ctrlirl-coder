@@ -21,6 +21,13 @@ GO       ?= go
 PKG      := ./cmd/ctrlirl-coder
 IMG      ?= ctrlirl-coder
 
+# App version stamped into the binary at link time (--version flag,
+# system.version RPC). Default (empty): keep the Go source fallback.
+# CI passes the semantic-release tag, e.g. `make dist-amd64 VERSION=1.7.2`.
+VERSION     ?=
+VERSION_PKG := ctrlirl-coder/internal/version
+VERSION_LDFLAGS := $(if $(VERSION),-X $(VERSION_PKG).Version=$(VERSION))
+
 # CERALIVE SRT bundle (built by the helper). The Go binary links against it and
 # embeds its identity, so any `go build`/`go test` in this repo must point cgo at
 # it via CGO_CFLAGS/CGO_LDFLAGS (set per-target below).
@@ -81,7 +88,7 @@ dist-amd64: | bundle-amd64
 	if [ -z "$$sha" ] || [ -z "$$src" ]; then echo "CERALIVE bundle identity missing; run: make bundle-amd64" >&2; exit 1; fi; \
 	CGO_ENABLED=1 GOOS=linux GOARCH=amd64 \
 	  CGO_CFLAGS="$(CERALIVE_CGO_CFLAGS)" CGO_LDFLAGS="$(CERALIVE_CGO_LDFLAGS)" \
-	  $(GO) build -ldflags "-X $(SRT_PKG).ceraliveLibSHA256=$$sha -X $(SRT_PKG).ceraliveSourceSHA=$$src" \
+	  $(GO) build -ldflags "-X $(SRT_PKG).ceraliveLibSHA256=$$sha -X $(SRT_PKG).ceraliveSourceSHA=$$src $(VERSION_LDFLAGS)" \
 	  -o bin/ctrlirl-coder-linux-amd64 $(PKG); \
 	libfile=$$(sed -n 's/.*"lib_file": "\([^\"]*\)".*/\1/p' $(BUNDLE_JSON)); \
 	cp -f $(BUNDLE_DIR)/$$libfile bin/libsrt.so.1.5; \
@@ -160,9 +167,9 @@ docker:
 docker-arm64:
 	@case "$$(uname -m)" in \
 		aarch64|arm64) \
-			docker buildx build --platform linux/arm64 -t $(IMG):arm64 --load . ;; \
+			docker buildx build --platform linux/arm64 --build-arg VERSION=$(VERSION) -t $(IMG):arm64 --load . ;; \
 		*) \
-			docker buildx build --platform linux/arm64 --build-arg SRC=cross -t $(IMG):arm64 --load . ;; \
+			docker buildx build --platform linux/arm64 --build-arg SRC=cross --build-arg VERSION=$(VERSION) -t $(IMG):arm64 --load . ;; \
 	esac
 
 ## Clean build artifacts (binaries + the CERALIVE bundle/cache).
