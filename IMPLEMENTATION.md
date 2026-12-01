@@ -618,6 +618,18 @@ Still open:
 
 ## 7. Change log
 
+- **2026-12-01 (Pages apt repo stuck one release behind):** The site
+  (`majklovec.github.io/ctrlirl-coder`) showed 1.7.1 while v1.8.1 was the
+  latest release. Two gaps: (a) the tag-cutting push run fetches the latest
+  *published* GitHub release *before* the Release job attaches the new
+  assets, so the push-mode `package-repo` deploy is one release stale — the
+  push run now overlays its own fresh `ctrlirl-coder-rel-*` / `…-bin-*`
+  artifacts onto the collected payloads when `new_tag != ''`; (b) the
+  release-mode republish (the intended catch-up) was dead code — the
+  workflow had no `on: workflow_run:` trigger and the job `if:` still
+  matched the old workflow name `ci.yml` (renamed to `CI` in
+  `release.yml`) — both restored, and `workflow_run` runs get their own
+  concurrency group so they can't cancel in-flight push runs.
 - **2026-12-01 (version surface + release stamping):** New pure-Go
   `internal/version` package is the single source of truth for the release
   version. `--version` prints only the version string and exits 0. The API

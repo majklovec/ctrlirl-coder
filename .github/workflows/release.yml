@@ -4,13 +4,25 @@ on:
     push:
         branches: [main]
     pull_request:
+    # Release-mode Pages refresh: after a run completes, the package-repo job
+    # checks whether it cut a tag and, if so, republishes the repo from that
+    # run's release artifacts. (Assets are published by the Release job, which
+    # runs AFTER package-repo in the same run, so the push-mode publish of a
+    # tag-cutting run is one release stale; this catches up. The job's `if:`
+    # keeps non-tagging completed runs from republishing.)
+    workflow_run:
+        workflows: [CI]
+        types: [completed]
 
 env:
     GO_VERSION: "1.26"
 
-# One run per commit: a fast-follow push replaces the in-flight run.
+# One run per commit: a fast-follow push replaces the in-flight run. The
+# workflow_run runs (release-mode Pages refresh) sit in their own group —
+# cancel-in-progress would otherwise let a completion-triggered run cancel a
+# newer in-flight push run that shares the ref-based group.
 concurrency:
-    group: ci-${{ github.workflow }}-${{ github.ref }}
+    group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'workflow_run' && 'wf-run' || 'push' }}
     cancel-in-progress: true
 
 jobs:
@@ -333,8 +345,11 @@ jobs:
     # repository with a single component, `main` (release debs), in one
     # Pages deploy (a Pages deploy replaces the whole site):
     #
-    #   main     - release debs (tag versions, e.g. 1.0.3-1), from the
-    #              latest Release that cut a tag
+    #   main     - release debs (tag versions, e.g. 1.0.3-1). CI-push runs
+    #              bundle the latest PUBLISHED release (its assets); a
+    #              tag-cutting push overlays its own fresh artifacts on top
+    #              so the site carries the new version as soon as the push
+    #              run is green (the Release job publishes assets only after)
     #
     # Consumers sign-authenticate via the shipped public key:
     #   curl -fsSL https://majklovec.github.io/ctrlirl-coder/deb/ctrlirl-coder.asc -o /etc/apt/keyrings/ctrlirl-coder.asc
@@ -352,7 +367,7 @@ jobs:
         if: |
             always() && (
               (github.event_name == 'workflow_run' &&
-               github.event.workflow == 'ci.yml' &&
+               github.event.workflow == 'CI' &&
                github.event.workflow_run.conclusion == 'success') ||
               (github.event_name == 'push' &&
                github.ref == 'refs/heads/main' &&
@@ -462,6 +477,26 @@ jobs:
                     cp "$tgz" site/bin/
                   done
                   ls -l site/bin || echo "(no release tarballs yet)"
+            # A tag-cutting run builds this release's own debs + tarballs; its
+            # assets are not on GitHub until the Release job (which runs AFTER
+            # this one) publishes them, so the "latest published release" fetch
+            # above is one release stale. Overlay this run's artifacts — same
+            # payloads the Release job ships — and apt/site see the new version
+            # as soon as the push run completes.
+            - if: steps.resolve.outputs.skip == 'false' && steps.resolve.outputs.mode == 'ci' && needs.version.outputs.new_tag != ''
+              name: Overlay this run's release debs (fresh tag)
+              uses: actions/download-artifact@v7
+              with:
+                  pattern: ctrlirl-coder-rel-*
+                  path: debs/main
+                  merge-multiple: true
+            - if: steps.resolve.outputs.skip == 'false' && steps.resolve.outputs.mode == 'ci' && needs.version.outputs.new_tag != ''
+              name: Overlay this run's release tarballs (fresh tag)
+              uses: actions/download-artifact@v7
+              with:
+                  pattern: ctrlirl-coder-bin-*
+                  path: site/bin
+                  merge-multiple: true
             - if: steps.resolve.outputs.skip == 'false' && steps.resolve.outputs.mode == 'release'
               name: Download release debs (amd64)
               uses: actions/download-artifact@v7
