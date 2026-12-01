@@ -137,8 +137,8 @@ func run(o *options) error {
 	slog.Info("pipeline playing")
 
 	if a.puller != nil {
-		go startSink(ctx)                  // srt: connect w/ backoff; srtla: aggregate uplinks
-		go a.puller.Run(ctx, a.sink.Write) // appsink bytes → sink; 1×-paced, backpressure on VOD
+		go startSink(ctx)                                // srt: connect w/ backoff; srtla: aggregate uplinks
+		go a.puller.RunUntilCancelled(ctx, a.sink.Write) // Survives capture-recovery state resets.
 		slog.Info("sink: data path running", "sink", cfg.Sink)
 		go logAppsinkStats(ctx, a.puller)
 		go logSinkStats(ctx, a.sink)

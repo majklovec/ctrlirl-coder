@@ -9,6 +9,7 @@ import (
 	"context"
 	"log/slog"
 	"strings"
+	"sync"
 
 	"github.com/go-gst/go-gst/pkg/gst"
 )
@@ -26,16 +27,26 @@ func (cp *CompositorPipeline) startBusDrain(log *slog.Logger) context.CancelFunc
 	}
 	bus := cp.pipeline.As().GetBus()
 	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	wg.Add(2)
 	go func() {
-		for msg := range bus.Messages(ctx) {
+		defer wg.Done()
+		cp.recoverSources(ctx, log)
+	}()
+	messages := bus.Messages(ctx)
+	go func() {
+		defer wg.Done()
+		for msg := range messages {
 			cp.logBusMessage(log, msg)
 		}
 	}()
-	return cancel
+	return func() {
+		cancel()
+		wg.Wait()
+	}
 }
 
-// logBusMessage routes one bus message to the log. It is a pure translation
-// (no GStreamer state), safe to call from the drain goroutine.
+// logBusMessage routes messages to the log and queues capture-error recovery.
 func (cp *CompositorPipeline) logBusMessage(log *slog.Logger, msg *gst.Message) {
 	src := ""
 	if o := msg.Source(); o != nil {

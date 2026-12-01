@@ -19,7 +19,7 @@ Renames from the original `ctrlirl_coder` are cosmetic; the pipeline contract is
 | 3               | Compositor + layers       | ✅ done        | `compositor` (command-goroutine pipeline, `AddLayer`/`RemoveLayer`/`UpdateLayerProps`, `SetBitrate`, `SetOverlayText`) + `layer` (flat element chains, `LinkChain` **after** bin insert). Layered pipeline reaches PLAYING and streams (see §2.4 gotcha).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | 4               | Scene + config reload     | ✅ done        | `scene` (Load/Diff/Apply + `Applier`) done and tested; SIGHUP diff-apply wired in `main`; reload verified by controller tests.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | 5               | SRT + full loop           | ✅ done        | SRT via a **Go-owned `srtgo` socket** fed by the terminal **`appsink`** (`internal/gstpull` pulls with `gst_app_sink_pull_sample` → `client.Write`); `srt.Client` (stats source) + `mapStats` + `sendRateTracker` + `MockStatsSource`; pure-Go `controller` (balancer tick + overlay loop + appsink stall gate, cold-link guard) tested; full pipeline streams to a live `srtsrc` listener.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| 6               | Hardening                 | 🔄 in progress | slog (done), graceful shutdown (done), **/metrics** endpoint: loopback-only HTTP `name value` scrape at `[control] metrics_addr` / `--metrics-addr` (sink rtt/loss/send rate/retrans/send-buffer + puller frames/dropped/throughput/last-frame-age); **bus-message drain**: GStreamer bus → slog (Error→error, Warning→warn, chatter→debug); **source reconnection**: a bus `ERROR` on a live device source (`v4l2src`/`v4l2audiosrc`/`alsasrc`/`pulsesrc`) schedules an in-place rebuild of that element (same name + `device`, relinked to the same peer, on the command goroutine) with exponential backoff 1s→30s while the device stays absent (see §5.2); **structured stats logging**: `sink stats` line every 5 s. Tests: metrics 4 (loopback refuse, 404, 405), bus drain 2 (async error → log, goroutine exits with pipeline), source rebuild 3 (in-place swap + inherited `device`, stale no-op, backoff schedule).                                                                                                                                                                                                                                                                                                                                                                                                         |
+| 6               | Hardening                 | 🔄 in progress | slog, graceful shutdown, /metrics, bus-message draining and structured sink stats logging implemented. **Source reconnection**: device-source errors restart the existing pipeline through NULL → PLAYING immediately, retrying every 250 ms while absent; the appsink drain survives resets. Tests cover resumed encoded output, absent-device retries, shutdown, drain cancellation/EOS and optional MJPEG V4L2 → HEVC unplug/replug with decoded output. See deviation 18 and `TEST.md`. |
 | —               | TypeScript bindings (§13) | ✅ done        | `bindings/typescript` — `@ctrlirl/ctrlirl-coder`: Zod schemas for the Go TOML config + scene JSON, full TOML/JSON serializers, `buildCtrlIRLCoderArgs` (long flags), `PipelineBuilder` (all 4 hw × 3 source combos, `venc_bps`/`venc_kbps` + `appsink` contract), `SceneBuilder` (Go geometry/zorder invariants), `spawnCtrlIRLCoder` (Bun + Node fallback, SIGHUP/SIGTERM, no shell). 34 bun tests green incl. a dry-run round-trip against the real Go binary; `tsc --noEmit` clean; CI `bindings` job. **Deviations from the stale spec §13** (Go backend is ground truth): long flags `--config/--pipeline/--scene/--dry-run/--rpc-sock` (no `-b`), TOML tables per `internal/config` (not the spec's `host`/`port`/`encoding` shape), text layers use `text` + `text-options` (no `text:` source prefix), `log_level` via `CTRLIRL_LOG_LEVEL` env (no flag). Scene-flag precedence matches the binary: scene > pipeline. |
 
 Legend: ✅ done · 🟡 partial/in-progress · ⬜ pending
@@ -469,21 +469,35 @@ peer).
     congestion remain independently actionable. RTT history and comparisons retain
     fractional milliseconds; truncating the previous RTT fabricated a positive
     slope on healthy sub-millisecond links and prevented recovery.
-18. **A disconnected live device source is rebuilt in place, not logged and left dead.**
-    A v4l2/alsa/pulse source raises one bus `ERROR` when the device is unplugged and
-    never recovers on its own — the pipeline wedges at the next `appsink` stall. The
-    bus drain now hands every `ERROR` to `CompositorPipeline.onSourceError`, which, for
-    the reconnectable factories (`v4l2src`, `v4l2audiosrc`, `alsasrc`, `pulsesrc` —
-    `internal/compositor/reconnect.go`), schedules an in-place rebuild on the command
-    goroutine: a fresh element under the **same name** with the `device` property and
-    the other numeric/enum properties copied (`gstutil.CopyProperties`, which skips
-    `parent` and `name` — those would re-attach the element to the bin and make the
-    `gst_bin_add` fail), then unlinks/removes the old element and relinks the
-    replacement to the same peer (link **after** `gst_bin_add`, per §2.4). The rebuild
-    backs off 1 s → 2 s → … → 30 s while the device stays absent and resets to 1 s
-    after a long healthy interval. A failed rebuild restores the old element so the
-    chain is never left broken. Layers that own a rebuilt source are repointed at the
-    replacement so teardown closes the live element.
+18. **Device loss restarts the whole existing GStreamer graph, not just its source.**
+    The original source-only rebuild passed NULL-state element-swap tests but did
+    not prove encoding resumed: downstream encoders/muxers could remain failed or
+    receive incompatible reset timestamps, and an appsink drain that exited at
+    EOS/NULL never restarted. A streaming-error regression reproduced stopped
+    encoded output after a nominally successful rebuild.
+    Bus errors from `v4l2src`, `alsasrc` and `pulsesrc` now queue recovery
+    (`internal/compositor/reconnect.go`). The first attempt is immediate; failed
+    transitions retry every **250 ms**, independently of further bus messages.
+    Retries and repeated errors are coalesced/rate-limited. Each attempt serializes
+    **NULL → PLAYING** through the command goroutine, closing stale capture handles
+    and resetting decoder/encoder/queue/mux state. READY alone does not close V4L2.
+    Existing elements, properties, pad links and A/V-delay callbacks are retained;
+    no generic property-copy or source replacement is needed.
+    The runtime uses `Puller.RunUntilCancelled` across transient EOS/NULL, while
+    `Puller.Run` retains finite-source EOS termination. First-sample pulls time out
+    every 100 ms so cancellation works even with an idle/absent source; empty
+    pulls never refresh liveness. Bus drain and recovery workers are joined before
+    pipeline destruction, and recovery defers during scene batches.
+    **Tradeoff:** recovery resets all media branches (including other layers and
+    finite-media playback), but keeps the Go-owned SRT/SRTLA transport and API alive.
+    Device paths must resolve again after replug; stable symlinks such as
+    `/dev/usb_capture` or `/dev/v4l/by-id/...` are recommended.
+    Regression coverage includes actual encoded-output recovery, repeated V4L2
+    device-open failures, retry shutdown and drain restart/cancellation. The
+    opt-in V4L2 loopback test feeds MJPEG and verifies three reconnect cycles
+    produce decodable HEVC; `CTRLIRL_TEST_V4L2_MPP=1` requires the Rockchip
+    `mppjpegdec`/`mpph265enc` pipeline instead of explicitly selected software
+    JPEG/HEVC codecs. See `TEST.md` for reproduction and hardware limitations.
 
 ## 5. What remains (next work)
 

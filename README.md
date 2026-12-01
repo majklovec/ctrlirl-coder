@@ -306,6 +306,14 @@ negotiated framerate, and a frame-production stall detector (`general.frame_stal
 default 3000 ms). While stalled, the controller drops the encoder to its
 minimum bitrate (the original's zombie-encode emergency).
 
+Device-source errors (`v4l2src`, `alsasrc`, `pulsesrc`) trigger an immediate
+pipeline restart, with retries every 250 ms while the device is absent.
+The existing media graph resets through NULL to PLAYING; all media branches
+restart, but the SRT/SRTLA transport and API stay alive. Use a stable device
+path (for example `/dev/usb_capture` or `/dev/v4l/by-id/...`) that resolves
+again after replug. See [TEST.md](TEST.md#capture-device-reconnect-regression)
+for the fake-camera MJPEG/HEVC reconnect test and Rockchip MPP mode.
+
 ### Recorded spec revisions
 
 1. **SRT via a Go-owned socket fed by the terminal `appsink`** — the original

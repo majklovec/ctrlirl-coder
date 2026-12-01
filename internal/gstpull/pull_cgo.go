@@ -61,10 +61,8 @@ void gstpull_state_free(GstpullState *st) {
 // the next batch; if it does not fit an EMPTY dst, need reports its size so
 // the caller can grow dst and call again.
 //
-// The blocking pull returns NULL only at EOS or once the element is in NULL
-// (a READY freeze keeps it blocked), so eos means the drain is over. A NULL
-// from the timed pull just ends the batch; the next call's blocking pull
-// tells idle from EOS.
+// Bound the first pull too: cancellation must work while a capture device
+// is absent. An idle timeout is not EOS and must not refresh frame liveness.
 GstpullBatch gstpull_drain(void *sink, GstpullState *st, unsigned char *dst, gsize cap,
 		gint64 linger_us, gint64 hold_us) {
 	GstpullBatch out = {0};
@@ -75,9 +73,9 @@ GstpullBatch gstpull_drain(void *sink, GstpullState *st, unsigned char *dst, gsi
 		GstSample *sample = st->pending;
 		st->pending = NULL;
 		if (sample == NULL && out.buffers == 0) {
-			sample = gst_app_sink_pull_sample(appsink);
+			sample = gst_app_sink_try_pull_sample(appsink, 100 * GST_MSECOND);
 			if (sample == NULL) {
-				out.eos = TRUE;
+				out.eos = gst_app_sink_is_eos(appsink);
 				return out;
 			}
 		} else if (sample == NULL) {

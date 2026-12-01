@@ -139,14 +139,23 @@ const (
 )
 
 // Run drains the appsink into send until the pipeline reaches EOS or NULL,
-// or ctx is cancelled (checked between batches; a drain blocked on an idle
-// appsink returns once the pipeline is stopped).
+// or ctx is cancelled (idle pulls check cancellation at least every 100 ms).
 //
-// One cgo call per batch: the C drain blocks for the first buffer, then
+// One cgo call per batch: the C drain waits up to 100 ms for the first buffer, then
 // collects what follows (see drainLinger / drainMaxHold) into a reused Go
 // buffer — no per-buffer crossing, no allocation. The appsink's sync=true
 // paces timestamps to the pipeline clock, independent of encoded byte rate.
 func (p *Puller) Run(ctx context.Context, send Send) {
+	p.run(ctx, send, false)
+}
+
+// RunUntilCancelled keeps draining across EOS and pipeline state resets.
+// The runtime uses this mode so capture recovery never loses its send loop.
+func (p *Puller) RunUntilCancelled(ctx context.Context, send Send) {
+	p.run(ctx, send, true)
+}
+
+func (p *Puller) run(ctx context.Context, send Send, restartable bool) {
 	el := p.el
 	if el == nil {
 		return
@@ -167,7 +176,18 @@ func (p *Puller) Run(ctx context.Context, send Send) {
 	for ctx.Err() == nil {
 		b := d.drain(buf, drainLinger, drainMaxHold)
 		if b.eos {
-			return // EOS, or the pipeline was stopped
+			if !restartable {
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(10 * time.Millisecond):
+				continue
+			}
+		}
+		if b.bytes == 0 && b.need == 0 {
+			continue // A timed pull found no frame; do not refresh liveness.
 		}
 		if b.need > 0 {
 			// One buffer larger than the batch (a raw-video terminal):
