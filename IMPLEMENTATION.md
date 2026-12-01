@@ -291,8 +291,8 @@ peer).
 - `--av-delay-ms` restores the legacy signed delay at startup. Positive values
   shift the audio branch at `a_delay`; negative values shift the video branch
   at `v_delay`. A pad probe shifts PTS and DTS without changing clock scheduling.
-- `venc_bps` uses the `bps` property when present (Rockchip MPP); software
-  encoders like `x264enc` still use their real `bitrate` property.
+- Encoders always use their real `bitrate` property (Rockchip MPP via the
+  CERALIVE gstreamer-rockchip fork, whose `bitrate` is in bps).
 - SIGHUP switches the active balancer when its algorithm changes and preserves
   its running state when only tuning parameters change.
 - **Config is writable at runtime via RPC** — `config.get`/`config.set`
@@ -502,11 +502,10 @@ peer).
     produce decodable HEVC; `CTRLIRL_TEST_V4L2_MPP=1` requires the Rockchip
     `mppjpegdec`/`mpph265enc` pipeline instead of explicitly selected software
     JPEG/HEVC codecs. See `TEST.md` for reproduction and hardware limitations.
-- **The coder may modify the parsed pipeline:** when a DMABuf-only decoder
-  (Rockchip MPP) feeds the `overlay` textoverlay, `rgavideoconvert !
-  video/x-raw` is spliced in after the decoder at startup (pipeline files
-  unchanged; `CTRLIRL_NO_DMABUF_BRIDGE=1` disables). See change log
-  2026-12-01.
+- **Rockchip target is CERALIVE/gstreamer-rockchip only** (pinned MPP 1.5.0
+  + CERALIVE librga). JeffyCN plugins (`rgavideoconvert`, `bps` encoder
+  property, DMABuf-only decoders feeding `textoverlay`) are unsupported.
+  See change log 2026-12-01.
 
 ## 5. What remains (next work)
 
@@ -2114,6 +2113,32 @@ diag` bytes linear through the switch, no stall). The 0.7–1.5 s
   (`internal/compositor/dmabuf_bridge_test.go`) cover the splice topology,
   no double insertion and stopping at a `tee`. Box templates were briefly
   patched during diagnosis and restored byte-identical from backup.
+  **Superseded** by the CERALIVE fork entry below (bridge removed).
+
+- **2026-12-01 (CERALIVE/gstreamer-rockchip only; JeffyCN workarounds
+  removed):** With the bridge, the 1.8.6 field log showed two GLib
+  CRITICALs per frame from JeffyCN `gst_mpp_enc_convert` (it passes a NULL
+  `out_mem` to `gst_mpp_rga_convert` before the software copy). Both that
+  and the overlay `not-negotiated` are plugin bugs, so the image
+  (`ctrlirl-armbian`) now builds CERALIVE/gstreamer-rockchip @ `2a4d993`
+  against its pinned MPP 1.5.0 (tsukumijima) + CERALIVE librga 1.10.5 debs
+  (newer MPP `develop` rejects the fork's `tune:anti_flicker_str` config →
+  encoder never starts). Verified on the box with the unchanged
+  `mppjpegdec ! textoverlay ! queue ! mpph265enc` pipeline and the full
+  coder (live 4K25 MJPEG camera, SRTLA): negotiates with no bridge, frames
+  imported zero-copy, 0 CRITICALs, 0 restarts, overlay burned in;
+  `mppvideodec` H.264 → overlay → encoder works too. The coder now targets
+  the fork only: the DMABuf bridge (`internal/compositor/dmabuf_bridge.go`,
+  `CTRLIRL_NO_DMABUF_BRIDGE`) and the `bps`-property fallback in
+  `findEncoder` (+ the now-unused `gstutil.HasProperty`) are removed — the
+  fork's MPP encoders expose `bitrate` in bps, so `venc_bps` always writes
+  `bitrate`. The TS bindings' rk3588 encoder changed from
+  `mpph264enc max-bitrate=<kbps> name=venc_kbps` (no such property in the
+  fork; would have set bitrate 1000× too low) to
+  `mpph264enc bitrate=<bps> name=venc_bps`. Fork caveats for pipeline
+  authors: `bps=`/`bps-max=` are gone (`bitrate`/`bitrate-max`, bps), and
+  RGA/CPU copies to system memory are refused unless
+  `GST_MPP_ALLOW_CPU_COPY=1`.
 
 - **2026-11-25 (Browser layer uses the CDP screencast stream; fixes choppy
   animation):** The old capture path polled `Page.captureScreenshot` at most

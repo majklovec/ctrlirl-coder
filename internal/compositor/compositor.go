@@ -67,7 +67,6 @@ type CompositorPipeline struct {
 
 	encoderName  string // "venc_bps" | "venc_kbps" | ""
 	bitrateUnits int    // 1 (bps) or 1000 (kbps), from sinks.EncoderUnits
-	bitrateProp  string
 
 	layers map[string]*layerHandle // guarded by the command goroutine
 	cmdCh  chan command            // one serialized unit of pipeline work
@@ -117,7 +116,6 @@ func New(launch string) (*CompositorPipeline, error) {
 	}
 
 	cp.checkContract()
-	cp.bridgeOverlayDMABuf()
 
 	go cp.run()
 	return cp, nil

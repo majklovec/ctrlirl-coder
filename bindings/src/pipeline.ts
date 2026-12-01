@@ -34,7 +34,7 @@ function encoder(hardware: Hardware, bitrateKbps: number): string {
             );
         case "rk3588":
             return (
-                `mpph264enc max-bitrate=${bitrateKbps} name=venc_kbps`
+                `mpph264enc bitrate=${bitrateKbps * 1000} name=venc_bps`
             );
         case "n100":
             return (
