@@ -2016,6 +2016,45 @@ diag` bytes linear through the switch, no stall). The 0.7–1.5 s
   all race-clean, `CGO_ENABLED=0` build + tests green. `Controller` wiring and
   a `srtla_rec` integration test remain.
 
+- **2026-12-01 (Source-recovery backoff + quiet stall gate; fixes the
+  v4l2src not-negotiated restart livelock):** A USB camera that data-stream
+  errors (`not-negotiated (-4)`) often needs 1–3 s for the UVC driver/udev to
+  rescan; the old recovery re-opened the device on a fixed 250 ms cadence, so
+  every open during the rescan window re-failed and the pipeline sat in a
+  ~1 s `capture failed → restart → capture failed` livelock forever (the
+  `balancer: frame production stalled (appsink)` ERROR every 500 ms was the
+  designed appsink-stall reaction on top, not a second fault). Two fixes:
+  - **Soft-failure backoff in `recoverSources`
+    (`internal/compositor/reconnect.go`).** A *hard* restart failure (the
+    NULL→PLAYING transition itself errors — device cannot be opened) keeps
+    the 250 ms base retry: a re-plugged device must re-open the instant it
+    reappears (unplug/plug behavior unchanged, `TestV4L2Reconnect` timing
+    intact). A *soft* failure — the transition succeeds but the same source
+    re-errors within `softRedownWindow` (5 s) — means the device was not
+    repaired (typical UVC rescan, where `SetState(PLAYING)` succeeds and the
+    stream-start error arrives on the bus a moment later), so the next retry
+    backs off exponentially: 500 ms, 1 s, 2 s, … capped at `softBackoffMax`
+    (30 s), with a WARN naming the backoff. The counter resets when a
+    restart stays clean for the full window, so a fresh incident after
+    healthy operation starts at the base interval again.
+  - **Transition-only stall logging in `balancerLoop`
+    (`internal/controller/controller.go`).** The gate is unchanged (stalled
+    appsink → target = `min_bitrate` on every tick); only the log is now a
+    transition: the `frame production stalled (appsink)` ERROR fires once per
+    stall episode, and an INFO `frame production resumed (appsink)` marks the
+    exit. The per-tick `balancer` INFO line still shows the dropped target
+    throughout, so nothing is hidden — the 2 Hz ERROR spam that buried the
+    actionable source lines is gone.
+  Diagnostic note for the field operator: `not-negotiated` at `v4l2src`
+  means the UVC device offered no usable MJPG format at that instant — a
+  device-level fault (cable, USB bandwidth/power, driver rescan), not a
+  pipeline/caps fault: the source's caps query only intersects the `image/jpeg`
+  filter, and `textoverlay` (the bitrate overlay's element, downstream of the
+  decoder) accepts the full raw format list (NV12/I420/RGB/…), so the overlay
+  cannot break source negotiation. Check `dmesg | grep -i usb` and
+  `v4l2-ctl --list-formats-ext -d /dev/usb_capture` while the camera is
+  healthy.
+
 - **2026-11-25 (Browser layer uses the CDP screencast stream; fixes choppy
   animation):** The old capture path polled `Page.captureScreenshot` at most
   once per output frame, and Chrome 156 headless has a hard ~50 ms floor per

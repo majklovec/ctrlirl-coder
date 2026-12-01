@@ -46,6 +46,25 @@ func waitRecovery(t *testing.T, timeout time.Duration, condition func() bool) {
 	t.Fatal("source recovery condition not met before deadline")
 }
 
+// softBackoff: first soft failure waits 500 ms (one extra base interval over
+// the default 250 ms), then doubles, capped at softBackoffMax.
+func TestSoftBackoffGrowsAndCaps(t *testing.T) {
+	if got := softBackoff(1); got != 500*time.Millisecond {
+		t.Errorf("softBackoff(1) = %v, want 500ms", got)
+	}
+	if got := softBackoff(2); got != time.Second {
+		t.Errorf("softBackoff(2) = %v, want 1s", got)
+	}
+	if got := softBackoff(3); got != 2*time.Second {
+		t.Errorf("softBackoff(3) = %v, want 2s", got)
+	}
+	for n := 10; n <= 100; n++ {
+		if got := softBackoff(n); got != softBackoffMax {
+			t.Fatalf("softBackoff(%d) = %v, want cap %v", n, got, softBackoffMax)
+		}
+	}
+}
+
 func TestSourceRecoveryResumesEncoding(t *testing.T) {
 	reconnectableFactories["videotestsrc"] = true
 	defer delete(reconnectableFactories, "videotestsrc")

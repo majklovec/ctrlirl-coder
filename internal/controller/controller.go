@@ -132,6 +132,7 @@ func (c *Controller) Run(ctx context.Context) error {
 func (c *Controller) balancerLoop(ctx context.Context) {
 	t := time.NewTicker(controlTick)
 	defer t.Stop()
+	stalled := false
 	for {
 		select {
 		case <-ctx.Done():
@@ -148,10 +149,21 @@ func (c *Controller) balancerLoop(ctx context.Context) {
 			// frames within the threshold) wedges nothing but proves the
 			// encode is dead — drop to minimum so the encoder idles while the
 			// supervisor acts (the original withheld the watchdog ping here).
+			// The gate itself is stateless per tick; only the log is a
+			// transition: a persistent fault (a source in a restart loop)
+			// re-stalls every tick, so re-logging the same ERROR every 500 ms
+			// buries the actionable lines. The per-tick `balancer` INFO line
+			// keeps showing the dropped target in the meantime.
 			if c.liveness != nil && c.liveness.Stalled() {
-				slog.Error("balancer: frame production stalled (appsink); dropping target to minimum",
-					"min_kbps", p.MinBitrate/1000)
+				if !stalled {
+					slog.Error("balancer: frame production stalled (appsink); dropping target to minimum",
+						"min_kbps", p.MinBitrate/1000)
+					stalled = true
+				}
 				next = p.MinBitrate
+			} else if stalled {
+				slog.Info("balancer: frame production resumed (appsink); restoring adaptive target")
+				stalled = false
 			}
 			slog.Info("balancer", "target_kbps", next/1000, "rtt_ms", s.RTT, "sndbuf", s.SendBufferBytes, "loss_pct", s.PacketLossRate, "retrans", s.PktRetransTotal)
 			c.curBPS.Store(int64(next))
