@@ -1,3 +1,16 @@
+# [2.0.0](https://github.com/majklovec/ctrlirl-coder/compare/v1.8.6...v2.0.0) (2026-12-01)
+
+
+### Bug Fixes
+
+* **compositor:** remove dmabuf bridge ([20766a2](https://github.com/majklovec/ctrlirl-coder/commit/20766a2be044f4f479ed409fff2126f90357f4a1))
+* **compositor:** target CERALIVE MPP fork ([d4494f7](https://github.com/majklovec/ctrlirl-coder/commit/d4494f77f23e5d4a9de1d034d642d0d60267c706))
+
+
+### BREAKING CHANGES
+
+* **compositor:** the coder now requires the CERALIVE/gstreamer-rockchip fork; JeffyCN MPP plugins, the DMABuf bridge env var, and bps encoder properties are no longer supported.
+
 ## [1.8.6](https://github.com/majklovec/ctrlirl-coder/compare/v1.8.5...v1.8.6) (2026-12-01)
 
 
