@@ -79,6 +79,82 @@ static gboolean gstutil_has_property(void *obj, const char *name) {
 	return g_object_class_find_property(G_OBJECT_GET_CLASS(obj), name) != NULL;
 }
 
+// Copy every writable property from src to dst (hot-swap source rebuilds:
+// a replacement v4l2src/alsasrc/pulsesrc must inherit the original's
+// `device` & friends). Per-class property specs are used because an element
+// of the factory class is probed before creation; both objects must be the
+// same GType in practice. String and generic (boxed) properties are skipped
+// deliberately: `device` is a plain string the caller re-reads and re-sets
+// after factory creation (the go-gst g_object_set varargs path drops
+// string values in this build, same bug gstutil_set_num works around), and
+// boxed types have no generic copy. Returns the number of properties
+// copied, -1 on NULL input.
+int gstutil_copy_props(void *src, void *dst) {
+	if (src == NULL || dst == NULL) {
+		return -1;
+	}
+	GObjectClass *sc = G_OBJECT_GET_CLASS(src);
+	GObjectClass *dc = G_OBJECT_GET_CLASS(dst);
+	guint n = 0;
+	GParamSpec **specs = g_object_class_list_properties(sc, &n);
+	if (specs == NULL) {
+		return -1;
+	}
+	int copied = 0;
+	for (guint i = 0; i < n; i++) {
+		GParamSpec *ps = specs[i];
+		if (!(ps->flags & G_PARAM_WRITABLE) || !(ps->flags & G_PARAM_READABLE)) {
+			continue;
+		}
+		// `parent` is a container link, not element state: copying it would
+		// re-attach the replacement to the bin before gst_bin_add runs and
+		// make the add fail.
+		if (strcmp(ps->name, "parent") == 0) {
+			continue;
+		}
+		GParamSpec *dd = g_object_class_find_property(dc, ps->name);
+		if (dd == NULL) {
+			continue;
+		}
+		GType t = ps->value_type;
+		if (t == G_TYPE_STRING) {
+			continue;
+		}
+		GValue sval = {0}, dval = {0};
+		g_value_init(&sval, t);
+		g_object_get_property(src, ps->name, &sval);
+		g_value_init(&dval, dd->value_type);
+		if (t == dd->value_type) {
+			g_value_copy(&sval, &dval);
+		} else if (t == G_TYPE_INT && dd->value_type == G_TYPE_INT64) {
+			g_value_set_int64(&dval, g_value_get_int(&sval));
+		} else if (t == G_TYPE_INT64 && dd->value_type == G_TYPE_INT) {
+			g_value_set_int(&dval, (gint)g_value_get_int64(&sval));
+		} else if (t == G_TYPE_INT64 && dd->value_type == G_TYPE_UINT64) {
+			g_value_set_uint64(&dval, (guint64)g_value_get_int64(&sval));
+		} else if (t == G_TYPE_UINT64 && dd->value_type == G_TYPE_INT64) {
+			g_value_set_int64(&dval, (gint64)g_value_get_uint64(&sval));
+		} else if (g_type_is_a(t, G_TYPE_ENUM) && dd->value_type == t) {
+			g_value_set_enum(&dval, g_value_get_enum(&sval));
+		} else if (t == G_TYPE_FLAGS && dd->value_type == t) {
+			g_value_set_flags(&dval, g_value_get_flags(&sval));
+		} else if (t == G_TYPE_DOUBLE && dd->value_type == t) {
+			g_value_set_double(&dval, g_value_get_double(&sval));
+		} else {
+			g_value_unset(&dval);
+			goto next;
+		}
+		const gchar *pname = ps->name;
+		g_object_setv(dst, 1, &pname, &dval);
+		copied++;
+	next:
+		g_value_unset(&sval);
+		g_value_unset(&dval);
+	}
+	g_free(specs);
+	return copied;
+}
+
 // Render a caps-typed property as a string (g_object_get_property +
 // gst_caps_to_string). The go-gst binding has no GValue marshaler for
 // GstCaps, so ObjectProperty returns InvalidValue for such properties.
@@ -272,6 +348,21 @@ func CapsString(el gst.Element, name string) string {
 	}
 	defer C.free(unsafe.Pointer(cstr))
 	return C.GoString(cstr)
+}
+
+// CopyProperties copies every readable+writable numeric/bool/enum/flags/
+// double property from src to dst (same-GType siblings). String properties
+// are the caller's job (the varargs g_object_set drops them in this build);
+// boxed types are skipped. Returns the number of properties copied.
+func CopyProperties(src, dst gst.Element) (int, error) {
+	if src == nil || dst == nil {
+		return 0, fmt.Errorf("nil element")
+	}
+	n := int(C.gstutil_copy_props(Ptr(src), Ptr(dst)))
+	if n < 0 {
+		return 0, fmt.Errorf("copy properties failed")
+	}
+	return n, nil
 }
 
 // IsFactoryType reports whether el was created from the named element

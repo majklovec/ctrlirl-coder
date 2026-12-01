@@ -143,8 +143,8 @@ glib 2.74 dev package does not ship.
 for the host arch: `dist/ctrlirl-coder_<version>_<arch>.deb`. It bundles the
 binary **and** the CERALIVE `libsrt.so.1.5` under `/usr/local/bin` (the
 binary's `$ORIGIN` rpath + lib-SHA guard resolve with no system `libsrt`),
-plus config/scene in `/etc/ctrlirl-coder` (config is a dpkg conffile), the
-pipeline templates, and a systemd unit. All runtime deps (GStreamer plugin
+plus config/scene in `/etc/ctrlirl-coder` (config is a dpkg conffile) and
+the pipeline templates. All runtime deps (GStreamer plugin
 sets, `libgnutls30`/`libnettle8` for the bundled SRT, Pulse/PipeWire for the
 browser layer) are declared in `Depends` from `packaging/deps.txt`. `make
 deb-amd64` / `make deb-arm64` pin the arch. An arm64 package from an amd64

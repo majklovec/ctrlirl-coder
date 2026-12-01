@@ -47,6 +47,7 @@ func (cp *CompositorPipeline) logBusMessage(log *slog.Logger, msg *gst.Message) 
 	switch msg.Type() {
 	case gst.MessageError:
 		log.Error("gstreamer bus", "kind", "error", "src", src, "msg", text)
+		cp.onSourceError(msg.Source())
 	case gst.MessageWarning:
 		log.Warn("gstreamer bus", "kind", "warning", "src", src, "msg", text)
 	case gst.MessageEOS, gst.MessageAsyncDone, gst.MessageElement,

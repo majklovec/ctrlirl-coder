@@ -13,6 +13,8 @@ import (
 	"os"
 	"sync/atomic"
 
+	"sync"
+
 	"github.com/go-gst/go-glib/pkg/gobject/v2"
 	"github.com/go-gst/go-gst/pkg/gst"
 
@@ -73,6 +75,9 @@ type CompositorPipeline struct {
 	cmdCh  chan command            // one serialized unit of pipeline work
 	doneCh chan struct{}
 
+	srcRetryMu sync.Mutex           // guards srcRetry
+	srcRetry   map[string]*sourceRetry // keyed by source element name
+
 	busDrainStop context.CancelFunc // nil until Start; set/invoked on the
 	// caller goroutine (no GStreamer state involved).
 	busLog *slog.Logger // nil = slog.Default(); SetBusLog injects
@@ -109,6 +114,7 @@ func New(launch string) (*CompositorPipeline, error) {
 	cp := &CompositorPipeline{
 		pipeline: pip,
 		layers:   make(map[string]*layerHandle),
+		srcRetry: make(map[string]*sourceRetry),
 		cmdCh:    make(chan command, 16),
 		doneCh:   make(chan struct{}),
 	}
