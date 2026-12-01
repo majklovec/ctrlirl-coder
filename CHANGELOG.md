@@ -1,3 +1,11 @@
+## [1.8.2](https://github.com/majklovec/ctrlirl-coder/compare/v1.8.1...v1.8.2) (2026-12-01)
+
+
+### Bug Fixes
+
+* **ci:** drop self-listening workflow_run, fix overlay needs ([ceb4f0c](https://github.com/majklovec/ctrlirl-coder/commit/ceb4f0c91d98421ad96a8a6bee40ac15fc858a68))
+* **ci:** ship fresh release to Pages on tag-cutting runs ([35d0e44](https://github.com/majklovec/ctrlirl-coder/commit/35d0e44ea33332e781b394300678917a79674519))
+
 ## [1.8.1](https://github.com/majklovec/ctrlirl-coder/compare/v1.8.0...v1.8.1) (2026-12-01)
 
 
