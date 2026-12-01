@@ -1,3 +1,10 @@
+## [1.8.3](https://github.com/majklovec/ctrlirl-coder/compare/v1.8.2...v1.8.3) (2026-12-01)
+
+
+### Bug Fixes
+
+* **ci:** index.html deb links point at real apt paths ([f973727](https://github.com/majklovec/ctrlirl-coder/commit/f973727805f36dc7e94823f6549487deef25c238))
+
 ## [1.8.2](https://github.com/majklovec/ctrlirl-coder/compare/v1.8.1...v1.8.2) (2026-12-01)
 
 
