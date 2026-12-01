@@ -75,6 +75,8 @@ type CompositorPipeline struct {
 
 	sourceErrors chan gst.Element
 
+	srcRecov recovState // source recovery state; field, not loop local — see recovState
+
 	busDrainStop context.CancelFunc // nil until Start; set/invoked on the
 	// caller goroutine (no GStreamer state involved).
 	busLog *slog.Logger // nil = slog.Default(); SetBusLog injects

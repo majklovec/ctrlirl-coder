@@ -58,52 +58,66 @@ func (cp *CompositorPipeline) onSourceError(obj gst.Object) {
 // exponentially (250 ms, 500 ms, … 30 s) so the device gets time to settle
 // instead of being hammered in a ~1 s livelock; the counter resets once a
 // restart stays clean for the full window.
+// recovState is the source-recovery loop's state. It lives on
+// CompositorPipeline, not as locals in recoverSources: the Go 1.26.8 compiler
+// silently deletes loop-carried locals whose only writes happen inside a
+// nested branch of a `select` case (the soft-fail backoff block below vanished
+// from compiled binaries — function, call, and string constants all gone, in
+// local builds and CI alike). Field-backed state has identical behavior and
+// survives the compiler. See IMPLEMENTATION.md (2026-12-01).
+type recovState struct {
+	pending     gst.Element
+	lastAttempt time.Time
+	restarts    time.Time // last restart that reached PLAYING
+	softFails   int       // consecutive restarts the source outlived < softRedownWindow
+	backoff     time.Duration
+}
+
+// onRedown advances the soft-failure backoff after a restart that did not
+// stick and returns the delay before the next attempt.
+func (s *recovState) onRedown(log *slog.Logger, name string) time.Duration {
+	if time.Since(s.restarts) >= softRedownWindow {
+		// Ran clean for a full window: the earlier restart fixed it; this is
+		// a fresh incident.
+		s.softFails, s.backoff = 0, 0
+		return sourceRetryInterval
+	}
+	s.softFails++
+	s.backoff = softBackoff(s.softFails)
+	log.Warn("source: pipeline restarted but the failure recurred; backing off",
+		"element", name,
+		"consecutive_failures", s.softFails,
+		"next_retry_ms", max(sourceRetryInterval, s.backoff).Milliseconds())
+	return max(sourceRetryInterval, s.backoff)
+}
+
 func (cp *CompositorPipeline) recoverSources(ctx context.Context, log *slog.Logger) {
+	rc := &cp.srcRecov
 	timer := time.NewTimer(time.Hour)
 	timer.Stop()
 	defer timer.Stop()
-	var (
-		pending     gst.Element
-		lastAttempt time.Time
-		restarts    time.Time // last restart that reached PLAYING
-		softFails   int       // consecutive restarts the source outlived < softRedownWindow
-		backoff     time.Duration
-	)
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case source := <-cp.sourceErrors:
-			if pending == nil {
-				pending = source
+			if rc.pending == nil {
+				rc.pending = source
 				wait := sourceRetryInterval
-				if softFails > 0 {
+				if rc.softFails > 0 {
 					// The previous restart did not stick: this new error is
 					// its re-down. Bump the backoff for the next attempt.
-					if time.Since(restarts) < softRedownWindow {
-						softFails++
-						backoff = softBackoff(softFails)
-						log.Warn("source: pipeline restarted but the failure recurred; backing off",
-							"element", source.GetName(),
-							"consecutive_failures", softFails,
-							"next_retry_ms", max(sourceRetryInterval, backoff).Milliseconds())
-					} else {
-						// Ran clean for a full window: the earlier restart
-						// fixed it; this is a fresh incident.
-						softFails = 0
-						backoff = 0
-					}
-					wait = max(sourceRetryInterval, backoff)
+					wait = rc.onRedown(log, source.GetName())
 				}
-				timer.Reset(max(0, time.Until(lastAttempt.Add(wait))))
+				timer.Reset(max(0, time.Until(rc.lastAttempt.Add(wait))))
 				log.Warn("source: capture failed; restarting pipeline", "element", source.GetName())
 			}
 		case <-timer.C:
-			if pending == nil {
+			if rc.pending == nil {
 				continue
 			}
-			lastAttempt = time.Now()
-			source := pending
+			rc.lastAttempt = time.Now()
+			source := rc.pending
 			restarted := false
 			err := cp.doCtx(ctx, func() error {
 				if ctx.Err() != nil || cp.stopping.Load() {
@@ -136,9 +150,9 @@ func (cp *CompositorPipeline) recoverSources(ctx context.Context, log *slog.Logg
 			}
 			if restarted {
 				log.Info("source: pipeline restart requested", "element", source.GetName())
-				restarts = time.Now()
+				rc.restarts = time.Now()
 			}
-			pending = nil
+			rc.pending = nil
 		}
 	}
 }

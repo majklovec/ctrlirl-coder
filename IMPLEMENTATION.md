@@ -2054,6 +2054,29 @@ diag` bytes linear through the switch, no stall). The 0.7–1.5 s
   cannot break source negotiation. Check `dmesg | grep -i usb` and
   `v4l2-ctl --list-formats-ext -d /dev/usb_capture` while the camera is
   healthy.
+- **2026-12-01 (Go 1.26.8 compiler silently deleted the soft-failure
+  backoff from shipped binaries):** The entry above was committed,
+  tagged (v1.8.4), and released — and **did nothing on field hardware**,
+  because the Go 1.26.8 compiler silently drops code in this exact shape:
+  a loop-carried local in a `for { select { ... } }` whose *only writes*
+  happen inside a nested branch of one `case` (the `softFails`/`backoff`
+  update, with its `softBackoff()` call and log call). The compiled object
+  stops calling `softBackoff` entirely, so the linker prunes the function
+  and the string constants; a clean `go clean -cache` rebuild, a test
+  binary link, and a fresh CI runner all reproduce it. A faithful
+  standalone repro (same nesting, no GStreamer) drops the same block.
+  Symptom fingerprint: the binary reports the new `--version` but
+  `strings <bin> | grep "failure recurred"` is empty, and the field log
+  shows the old fixed-cadence restart loop. Workaround in
+  `internal/compositor/reconnect.go`: the recovery state now lives in a
+  `recovState` struct field on `CompositorPipeline` (written through a
+  pointer, so no DCE argument), and the backoff bump is its
+  `onRedown()` method. Behavior is unchanged (500 ms doubling → 30 s cap,
+  5 s clean window, hard failures at 250 ms). Audit of every other
+  `for { select }` loop in the tree against the shipped binary found no
+  further pruned code. **Until the toolchain bug is fixed upstream, new
+  log messages in deeply nested `select` case branches must be smoke-tested
+  with `strings` on a linked binary, not just `go test`.**
 
 - **2026-11-25 (Browser layer uses the CDP screencast stream; fixes choppy
   animation):** The old capture path polled `Page.captureScreenshot` at most
