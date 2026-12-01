@@ -1,3 +1,10 @@
+## [1.8.5](https://github.com/majklovec/ctrlirl-coder/compare/v1.8.4...v1.8.5) (2026-12-01)
+
+
+### Bug Fixes
+
+* keep source-recovery backoff alive under the Go 1.26.8 DCE bug ([4f90356](https://github.com/majklovec/ctrlirl-coder/commit/4f903560edb6d4c60179d4684a0d6d7cd57133d2))
+
 ## [1.8.4](https://github.com/majklovec/ctrlirl-coder/compare/v1.8.3...v1.8.4) (2026-12-01)
 
 
