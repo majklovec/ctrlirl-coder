@@ -1,3 +1,10 @@
+## [1.7.1](https://github.com/majklovec/ctrlirl-coder/compare/v1.7.0...v1.7.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* **compositor:** restart pipeline on device loss ([2a97990](https://github.com/majklovec/ctrlirl-coder/commit/2a979904b31e386e1a4bd331e2e66c1bdf33b54f))
+
 # [1.7.0](https://github.com/majklovec/ctrlirl-coder/compare/v1.6.2...v1.7.0) (2026-12-01)
 
 
