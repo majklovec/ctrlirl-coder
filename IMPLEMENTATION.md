@@ -618,6 +618,15 @@ Still open:
 
 ## 7. Change log
 
+- **2026-12-01 (site index 404 links to debs):** `index.html` listed
+  debs with `href` computed as `basename` of the site-relative path, so
+  the links pointed at the site root
+  (`/ctrlirl-coder_*_amd64.deb`) while the files live under
+  `/deb/dists/ctrlirl/main/binary-*/` — every deb link 404'd. The apt
+  repo itself was always fine (clients use `Packages` `Filename:`,
+  which is correct); only the human-facing index was broken. Fix:
+  `href` keeps the site-root-relative path, display text is the
+  basename.
 - **2026-12-01 (Pages apt repo stuck one release behind):** The site
   (`majklovec.github.io/ctrlirl-coder`) showed 1.7.1 while v1.8.1 was the
   latest release. Two gaps: (a) the tag-cutting push run fetches the latest
