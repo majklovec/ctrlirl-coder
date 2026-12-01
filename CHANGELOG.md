@@ -1,3 +1,10 @@
+## [1.8.6](https://github.com/majklovec/ctrlirl-coder/compare/v1.8.5...v1.8.6) (2026-12-01)
+
+
+### Bug Fixes
+
+* **compositor:** repair backoff and DMABuf ([c2fd701](https://github.com/majklovec/ctrlirl-coder/commit/c2fd7017edec241c312a85b9f109ed38329105d9))
+
 ## [1.8.5](https://github.com/majklovec/ctrlirl-coder/compare/v1.8.4...v1.8.5) (2026-12-01)
 
 
