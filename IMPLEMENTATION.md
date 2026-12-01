@@ -396,6 +396,10 @@ peer).
       CI gstreamer/cross-arm64 tiers all build the bundle first and attach the same cgo flags +
       identity. The Dockerfile builds the fork in-band (amd64 + arm64 via buildx) and ships the
       lib + `build.json`; it no longer installs `libsrt-dev`/`libsrt1.5`.
+      Bash gotcha (broke the arm64 CI tier, 2026-12-01): a `#` comment line inside a
+      `\`-continued `VAR=... go build` chain **terminates the chain** — `go build` then starts
+      without `CGO_CFLAGS`/`PKG_CONFIG_PATH` and cgo fails on `glib-2.0`/`srt/srt.h`. Keep the
+      CI cgo env as one unbroken continuation (comments go on their own preceding line).
     - **GStreamer's SRT _reception_ plugin** (`libgstsrt.so`, used only by local test
       listeners/`srtsrc`) still resolves the stock GnuTLS library; that is a receiver-side,
       test-only concern and is unaffected by the sender-side fork.
