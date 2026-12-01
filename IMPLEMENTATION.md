@@ -628,8 +628,12 @@ Still open:
   release-mode republish (the intended catch-up) was dead code — the
   workflow had no `on: workflow_run:` trigger and the job `if:` still
   matched the old workflow name `ci.yml` (renamed to `CI` in
-  `release.yml`) — both restored, and `workflow_run` runs get their own
-  concurrency group so they can't cancel in-flight push runs.
+  `release.yml`). A first fix restored the trigger, but GitHub rejects it
+  with `Workflow 'CI' cannot listen to itself.` — a single-workflow repo
+  cannot self-watch, so the release-mode republish was removed entirely.
+  The push-run overlay plus the `Release` job being independent of
+  `package-repo` (a GPG failure there can't hold back asset publishing)
+  covers every lag case.
 - **2026-12-01 (version surface + release stamping):** New pure-Go
   `internal/version` package is the single source of truth for the release
   version. `--version` prints only the version string and exits 0. The API

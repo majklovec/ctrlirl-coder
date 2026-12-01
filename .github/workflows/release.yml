@@ -4,25 +4,20 @@ on:
     push:
         branches: [main]
     pull_request:
-    # Release-mode Pages refresh: after a run completes, the package-repo job
-    # checks whether it cut a tag and, if so, republishes the repo from that
-    # run's release artifacts. (Assets are published by the Release job, which
-    # runs AFTER package-repo in the same run, so the push-mode publish of a
-    # tag-cutting run is one release stale; this catches up. The job's `if:`
-    # keeps non-tagging completed runs from republishing.)
-    workflow_run:
-        workflows: [CI]
-        types: [completed]
+    #
+    # NOTE: no workflow_run-based catch-up — GitHub hard-forbids a workflow
+    # listening to itself ("Workflow 'CI' cannot listen to itself"), and this
+    # repo has exactly one CI workflow. The tag-push run instead overlays its
+    # own fresh release artifacts (package-repo, "Overlay this run's release
+    # …"), and the Release job publishing those assets is independent of
+    # package-repo, so no stale-lag case remains.
 
 env:
     GO_VERSION: "1.26"
 
-# One run per commit: a fast-follow push replaces the in-flight run. The
-# workflow_run runs (release-mode Pages refresh) sit in their own group —
-# cancel-in-progress would otherwise let a completion-triggered run cancel a
-# newer in-flight push run that shares the ref-based group.
+# One run per commit: a fast-follow push (or an updated PR head) replaces the in-flight run.
 concurrency:
-    group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'workflow_run' && 'wf-run' || 'push' }}
+    group: ci-${{ github.workflow }}-${{ github.ref }}
     cancel-in-progress: true
 
 jobs:
@@ -360,23 +355,23 @@ jobs:
     # ctrlirl-coder.asc. The main version is monotonic (semver tag), so
     # `apt upgrade` tracks the newest release.
     #
-    # Triggers: every green CI push to main, and every successful Release
-    # workflow run. Requires: Settings > Pages > Source = "GitHub Actions".
+    # Triggers: every green CI push to main. Requires:
+    # Settings > Pages > Source = "GitHub Actions".
     package-repo:
         name: Publish deb package repo to Pages
         if: |
-            always() && (
-              (github.event_name == 'workflow_run' &&
-               github.event.workflow == 'CI' &&
-               github.event.workflow_run.conclusion == 'success') ||
-              (github.event_name == 'push' &&
-               github.ref == 'refs/heads/main' &&
-               needs.pure-go.result == 'success' &&
-               needs.bindings.result == 'success' &&
-               (needs.dist-amd64.result == 'success' || needs.dist-amd64.result == 'skipped') &&
-               (needs.dist-arm64.result == 'success' || needs.dist-arm64.result == 'skipped'))
-            )
-        needs: [pure-go, bindings, dist-amd64, dist-arm64]
+            always() &&
+            github.event_name == 'push' &&
+            github.ref == 'refs/heads/main' &&
+            needs.pure-go.result == 'success' &&
+            needs.bindings.result == 'success' &&
+            (needs.dist-amd64.result == 'success' || needs.dist-amd64.result == 'skipped') &&
+            (needs.dist-arm64.result == 'success' || needs.dist-arm64.result == 'skipped')
+        # `version` in needs: the fresh-tag overlay steps read
+        # needs.version.outputs.new_tag (the job must be in `needs` for that
+        # to resolve). It exits 1 on no-tag (not a failure for us — the if:
+        # above uses always() + the dist jobs' results).
+        needs: [version, pure-go, bindings, dist-amd64, dist-arm64]
         runs-on: ubuntu-latest
         permissions:
             contents: read
@@ -391,36 +386,9 @@ jobs:
               uses: actions/github-script@v9
               with:
                   script: |
-                      if (context.eventName === 'workflow_run') {
-                        // Release run: publish its debs under main only when it
-                        // cut a tag.
-                        const pick = (r, keys) => {
-                          let v = r;
-                          for (const k of keys) { if (v && !Array.isArray(v)) v = v[k]; }
-                          return Array.isArray(v) ? v : [];
-                        };
-                        const jobs = pick(await github.rest.actions.listJobsForWorkflowRun({
-                          owner: context.repo.owner,
-                          repo: context.repo.repo,
-                          run_id: context.payload.workflow_run.id,
-                          per_page: 100,
-                        }), ['data', 'jobs']);
-                        const versionJob = jobs.find(j => j.name === 'version');
-                        const newTag = versionJob?.steps
-                          .find(s => s.name === 'Detect release tag' && s.conclusion === 'success')
-                          ?.outputs?.new_tag;
-                        if (!newTag) {
-                          core.info('Release run cut no tag - skipping the Pages repo.');
-                          core.setOutput('skip', 'true');
-                          return;
-                        }
-                        core.setOutput('mode', 'release');
-                      } else {
-                        // CI push: the dist-amd64 job already bundled the latest
-                        // release's debs (main) in one artifact - no run discovery
-                        // needed here.
-                        core.setOutput('mode', 'ci');
-                      }
+                      // The dist-amd64 job already bundled the latest release's
+                      // debs (main) in one artifact - no run discovery needed here.
+                      core.setOutput('mode', 'ci');
                       core.setOutput('skip', 'false');
             - if: steps.resolve.outputs.skip == 'true'
               name: Skip
@@ -497,50 +465,6 @@ jobs:
                   pattern: ctrlirl-coder-bin-*
                   path: site/bin
                   merge-multiple: true
-            - if: steps.resolve.outputs.skip == 'false' && steps.resolve.outputs.mode == 'release'
-              name: Download release debs (amd64)
-              uses: actions/download-artifact@v7
-              with:
-                  name: ctrlirl-coder-rel-amd64
-                  path: debs/main
-                  run-id: ${{ github.event.workflow_run.id }}
-                  github-token: ${{ secrets.GITHUB_TOKEN }}
-            - if: steps.resolve.outputs.skip == 'false' && steps.resolve.outputs.mode == 'release'
-              name: Download release debs (arm64)
-              uses: actions/download-artifact@v7
-              with:
-                  name: ctrlirl-coder-rel-arm64
-                  path: debs/main
-                  run-id: ${{ github.event.workflow_run.id }}
-                  github-token: ${{ secrets.GITHUB_TOKEN }}
-            - if: steps.resolve.outputs.skip == 'false' && steps.resolve.outputs.mode == 'release'
-              name: Download release tarballs (binaries)
-              uses: actions/download-artifact@v7
-              with:
-                  name: ctrlirl-coder-bin-amd64
-                  path: pkgs-amd64
-                  run-id: ${{ github.event.workflow_run.id }}
-                  github-token: ${{ secrets.GITHUB_TOKEN }}
-            - if: steps.resolve.outputs.skip == 'false' && steps.resolve.outputs.mode == 'release'
-              name: Download release tarballs (arm64)
-              uses: actions/download-artifact@v7
-              with:
-                  name: ctrlirl-coder-bin-arm64
-                  path: pkgs-arm64
-                  run-id: ${{ github.event.workflow_run.id }}
-                  github-token: ${{ secrets.GITHUB_TOKEN }}
-            - if: steps.resolve.outputs.skip == 'false' && steps.resolve.outputs.mode == 'release'
-              name: Collect release tarballs to /bin
-              run: |
-                  set -euo pipefail
-                  mkdir -p site/bin
-                  for arch in amd64 arm64; do
-                    for tgz in "pkgs-$arch"/*-linux-$arch.tar.gz; do
-                      [ -e "$tgz" ] || { echo "no $arch tarball - skipping"; continue; }
-                      cp "$tgz" site/bin/
-                    done
-                  done
-                  ls -l site/bin
             - if: steps.resolve.outputs.skip == 'false'
               name: Build apt repo (main)
               run: |
