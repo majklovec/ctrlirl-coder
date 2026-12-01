@@ -1,3 +1,10 @@
+# [1.8.0](https://github.com/majklovec/ctrlirl-coder/compare/v1.7.1...v1.8.0) (2026-12-01)
+
+
+### Features
+
+* **version:** expose stamped release version ([6b98695](https://github.com/majklovec/ctrlirl-coder/commit/6b9869563136f5b37fc29a679e29c88797254006))
+
 ## [1.7.1](https://github.com/majklovec/ctrlirl-coder/compare/v1.7.0...v1.7.1) (2026-12-01)
 
 
