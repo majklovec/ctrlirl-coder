@@ -44,27 +44,7 @@ func (cp *CompositorPipeline) onSourceError(obj gst.Object) {
 	}
 }
 
-// Restart the existing graph, not just its source: downstream queues, encoders
-// and muxers can retain EOS/failed state and timestamps after a capture error.
-// NULL also closes the old device handles; READY alone does not reopen V4L2.
-//
-// Backoff: a *hard* restart failure (the NULL→PLAYING transition itself
-// errors, e.g. the device cannot be opened) retries at the base interval —
-// a missing device must re-open the instant it reappears (unplug/plug
-// recovery). A *soft* failure — the transition succeeds but the same source
-// re-fails within softRedownWindow — means the device was not repaired
-// (typical UVC: the driver/udev needs a second to rescan after a data stream
-// error, and every open in the meantime re-fails). Soft failures back off
-// exponentially (250 ms, 500 ms, … 30 s) so the device gets time to settle
-// instead of being hammered in a ~1 s livelock; the counter resets once a
-// restart stays clean for the full window.
-// recovState is the source-recovery loop's state. It lives on
-// CompositorPipeline, not as locals in recoverSources: the Go 1.26.8 compiler
-// silently deletes loop-carried locals whose only writes happen inside a
-// nested branch of a `select` case (the soft-fail backoff block below vanished
-// from compiled binaries — function, call, and string constants all gone, in
-// local builds and CI alike). Field-backed state has identical behavior and
-// survives the compiler. See IMPLEMENTATION.md (2026-12-01).
+// recovState tracks restart attempts and rapid streaming failures.
 type recovState struct {
 	pending     gst.Element
 	lastAttempt time.Time
@@ -91,8 +71,12 @@ func (s *recovState) onRedown(log *slog.Logger, name string) time.Duration {
 	return max(sourceRetryInterval, s.backoff)
 }
 
+// Restart the whole graph: downstream elements can retain failed state and
+// timestamps, and NULL closes device handles. Hard state-change failures retry
+// at the base interval; successful transitions followed by streaming errors
+// back off until a restart stays clean for softRedownWindow.
 func (cp *CompositorPipeline) recoverSources(ctx context.Context, log *slog.Logger) {
-	rc := &cp.srcRecov
+	var rc recovState
 	timer := time.NewTimer(time.Hour)
 	timer.Stop()
 	defer timer.Stop()
@@ -103,12 +87,7 @@ func (cp *CompositorPipeline) recoverSources(ctx context.Context, log *slog.Logg
 		case source := <-cp.sourceErrors:
 			if rc.pending == nil {
 				rc.pending = source
-				wait := sourceRetryInterval
-				if rc.softFails > 0 {
-					// The previous restart did not stick: this new error is
-					// its re-down. Bump the backoff for the next attempt.
-					wait = rc.onRedown(log, source.GetName())
-				}
+				wait := rc.onRedown(log, source.GetName())
 				timer.Reset(max(0, time.Until(rc.lastAttempt.Add(wait))))
 				log.Warn("source: capture failed; restarting pipeline", "element", source.GetName())
 			}

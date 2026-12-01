@@ -502,6 +502,11 @@ peer).
     produce decodable HEVC; `CTRLIRL_TEST_V4L2_MPP=1` requires the Rockchip
     `mppjpegdec`/`mpph265enc` pipeline instead of explicitly selected software
     JPEG/HEVC codecs. See `TEST.md` for reproduction and hardware limitations.
+- **The coder may modify the parsed pipeline:** when a DMABuf-only decoder
+  (Rockchip MPP) feeds the `overlay` textoverlay, `rgavideoconvert !
+  video/x-raw` is spliced in after the decoder at startup (pipeline files
+  unchanged; `CTRLIRL_NO_DMABUF_BRIDGE=1` disables). See change log
+  2026-12-01.
 
 ## 5. What remains (next work)
 
@@ -2046,37 +2051,69 @@ diag` bytes linear through the switch, no stall). The 0.7–1.5 s
     throughout, so nothing is hidden — the 2 Hz ERROR spam that buried the
     actionable source lines is gone.
   Diagnostic note for the field operator: `not-negotiated` at `v4l2src`
-  means the UVC device offered no usable MJPG format at that instant — a
-  device-level fault (cable, USB bandwidth/power, driver rescan), not a
-  pipeline/caps fault: the source's caps query only intersects the `image/jpeg`
-  filter, and `textoverlay` (the bitrate overlay's element, downstream of the
-  decoder) accepts the full raw format list (NV12/I420/RGB/…), so the overlay
-  cannot break source negotiation. Check `dmesg | grep -i usb` and
+  reports a negotiation failure, but does not identify which element rejected
+  the caps. Device formats, downstream caps and memory features all need
+  checking; the source element in the error alone does not establish a
+  device-level fault or rule out an overlay/decoder incompatibility.
+  Check `dmesg | grep -i usb` and
   `v4l2-ctl --list-formats-ext -d /dev/usb_capture` while the camera is
   healthy.
-- **2026-12-01 (Go 1.26.8 compiler silently deleted the soft-failure
-  backoff from shipped binaries):** The entry above was committed,
-  tagged (v1.8.4), and released — and **did nothing on field hardware**,
-  because the Go 1.26.8 compiler silently drops code in this exact shape:
-  a loop-carried local in a `for { select { ... } }` whose *only writes*
-  happen inside a nested branch of one `case` (the `softFails`/`backoff`
-  update, with its `softBackoff()` call and log call). The compiled object
-  stops calling `softBackoff` entirely, so the linker prunes the function
-  and the string constants; a clean `go clean -cache` rebuild, a test
-  binary link, and a fresh CI runner all reproduce it. A faithful
-  standalone repro (same nesting, no GStreamer) drops the same block.
-  Symptom fingerprint: the binary reports the new `--version` but
-  `strings <bin> | grep "failure recurred"` is empty, and the field log
-  shows the old fixed-cadence restart loop. Workaround in
-  `internal/compositor/reconnect.go`: the recovery state now lives in a
-  `recovState` struct field on `CompositorPipeline` (written through a
-  pointer, so no DCE argument), and the backoff bump is its
-  `onRedown()` method. Behavior is unchanged (500 ms doubling → 30 s cap,
-  5 s clean window, hard failures at 250 ms). Audit of every other
-  `for { select }` loop in the tree against the shipped binary found no
-  further pruned code. **Until the toolchain bug is fixed upstream, new
-  log messages in deeply nested `select` case branches must be smoke-tested
-  with `strings` on a linked binary, not just `go test`.**
+- **2026-12-01 (Correction: unreachable backoff, not a Go compiler bug):**
+  v1.8.4 guarded the soft-failure increment with `softFails > 0`, but the
+  counter started at zero and had no other increment. The compiler correctly
+  removed unreachable code. v1.8.5 moved state onto `CompositorPipeline`
+  and extracted `onRedown`, preserving the log string but also preserving
+  the self-blocking gate. A string's presence in a binary proves neither
+  reachability nor behavior.
+  `recoverSources` now calls `onRedown` for every newly pending source error.
+  The last successful restart timestamp distinguishes a fresh incident
+  (250 ms base interval) from a rapid recurrence (500 ms, 1 s, 2 s, up to
+  30 s). A full 5 s clean window resets the counter; hard state-change
+  failures still retry at 250 ms. Recovery state is loop-local again;
+  no compiler workaround is needed.
+  `TestSourceRecoveryBacksOffRepeatedStreamingFailures` exercises actual
+  source bus errors after successful GStreamer restarts, checking the first
+  three recurrence logs and measured retry intervals. It failed before the
+  fix with four captures/restarts at the base cadence and no backoff WARN.
+  `TestSoftRedownBackoffSequence` covers fresh incidents, counter growth,
+  clean-window reset and a new recurrence after reset. Existing tests cover
+  encoded-output resumption, absent-device retries and shutdown.
+  Verified with the complete compositor suite, three race-enabled runs of
+  the source/backoff tests, `make dist-amd64` and the binary dry-run.
+  On the RK3588 field box (GStreamer 1.28.2), bounded 50-buffer probes at
+  the camera's negotiated 3840×2160/25 reproduced a separate persistent
+  negotiation fault, the real cause of the field restart loop:
+  `mppjpegdec ! mpph265enc` completed, adding `textoverlay` failed with
+  `not-negotiated (-4)`. See the DMABuf bridge entry below.
+
+- **2026-12-01 (Automatic DMABuf → system-memory bridge before the
+  overlay):** Rockchip MPP decoders (`mppjpegdec`, `mppvideodec`) always
+  push `video/x-raw(memory:DMABuf)` and ignore sysmem-only downstream caps;
+  `textoverlay`'s `video_sink` caps query returns EMPTY for that, so every
+  generated `… ! mppjpegdec ! textoverlay name=overlay ! … mpph265enc`
+  pipeline failed with `not-negotiated` on each start (a `videoconvert`, a
+  `video/x-raw,format=NV12` capsfilter or a queue in between does not help;
+  software `jpegdec` works but costs ~3.5× user CPU). Pipeline definitions
+  stay unchanged: `New` (pipeline still NULL, right after `checkContract`)
+  walks upstream from the `overlay` textoverlay's `video_sink` through
+  linear elements (static `sink` + `src` pads: queue, identity, capsfilter,
+  videorate, …; ≤16 hops; stops at request-pad elements such as `tee` and at
+  an existing `rgavideoconvert`) to the first element whose factory klass
+  contains `Decoder` and whose src template advertises `memory:DMABuf`, then
+  splices `rgavideoconvert ! video/x-raw` right after it (elements added to
+  the bin before pads are linked, rule 5; the original link is restored on
+  failure). The inserted elements persist across recovery NULL → PLAYING
+  restarts. A missing `rgavideoconvert` logs a WARN; non-Rockchip hosts never
+  match. `CTRLIRL_NO_DMABUF_BRIDGE=1` disables it. Box probes: the RGA bridge
+  (unpinned `video/x-raw` negotiates NV12) runs the overlay + `mpph265enc` at
+  less CPU than `jpegdec` (200 frames: user 1.5 s/sys 3.1 s vs 5.5 s/0.5 s);
+  the same fault and fix apply to `mppvideodec`. Verified on the box with
+  the arm64 build against the unchanged generated `/tmp/ctrlirl-coder.pipeline`:
+  bridge inserted, zero `not-negotiated`, no capture restarts or appsink
+  stall, `last_frame_age_ms` ≈ 50. Unit tests
+  (`internal/compositor/dmabuf_bridge_test.go`) cover the splice topology,
+  no double insertion and stopping at a `tee`. Box templates were briefly
+  patched during diagnosis and restored byte-identical from backup.
 
 - **2026-11-25 (Browser layer uses the CDP screencast stream; fixes choppy
   animation):** The old capture path polled `Page.captureScreenshot` at most
