@@ -1,3 +1,10 @@
+# [1.7.0](https://github.com/majklovec/ctrlirl-coder/compare/v1.6.2...v1.7.0) (2026-12-01)
+
+
+### Features
+
+* **compositor:** rebuild lost device sources ([84070ff](https://github.com/majklovec/ctrlirl-coder/commit/84070fff1875f71d3983d37fb6858d8bce48665c))
+
 ## [1.6.2](https://github.com/majklovec/ctrlirl-coder/compare/v1.6.1...v1.6.2) (2026-11-30)
 
 
