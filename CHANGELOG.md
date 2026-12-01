@@ -1,3 +1,10 @@
+## [1.8.1](https://github.com/majklovec/ctrlirl-coder/compare/v1.8.0...v1.8.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* **ci:** keep arm64 cgo env one unbroken continuation ([c08f1b9](https://github.com/majklovec/ctrlirl-coder/commit/c08f1b9164a95cb9faf35495516e6d1cc11476aa))
+
 # [1.8.0](https://github.com/majklovec/ctrlirl-coder/compare/v1.7.1...v1.8.0) (2026-12-01)
 
 
