@@ -1,3 +1,10 @@
+## [1.8.4](https://github.com/majklovec/ctrlirl-coder/compare/v1.8.3...v1.8.4) (2026-12-01)
+
+
+### Bug Fixes
+
+* exponential backoff for source recovery ([9eecc7e](https://github.com/majklovec/ctrlirl-coder/commit/9eecc7e41ddacc55cbd4ea90b6e6d61c1dfa3e0d))
+
 ## [1.8.3](https://github.com/majklovec/ctrlirl-coder/compare/v1.8.2...v1.8.3) (2026-12-01)
 
 
