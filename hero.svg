@@ -48,9 +48,12 @@
         <circle cx="1040" cy="160" r="4" />
     </g>
     <text x="80" y="190" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="92"
-        font-weight="700" fill="url(#acc)" letter-spacing="-2">Ctrl-IRL</text>
+        font-weight="700" fill="url(#acc)" letter-spacing="-2">Ctrl-IRL Coder
+    </text>
     <text x="82" y="238" font-family="ui-sans-serif, -apple-system, Segoe UI, Roboto, sans-serif"
-        font-size="20" fill="#cbd5e1">Bun-based controller for bonded streaming</text>
+        font-size="20" fill="#cbd5e1">Bun-based controller for bonded streaming
+    </text>
     <text x="82" y="272" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14"
-        fill="#64748b">modules · roles · capability bus · ctrlink</text>
+        fill="#64748b">modules · roles · capability bus · ctrlink
+    </text>
 </svg>

@@ -1,12 +1,10 @@
 # CtrlIRL-Coder
 
-
 ![ctrlirl](hero.svg)
 
 <div style="float: left; margin-right: 20px;">
 <img src="logo-ctrlirl.png" alt="Ctrl-IRL" width="240" />
 </div>
-
 
 **CtrlIRL-Coder** is a Go rewrite of the original CtrlIRLCoder C tool: a
 GStreamer-based live encoder with **SRT output**, an **adaptive bitrate
@@ -71,10 +69,10 @@ recorded deviations.
       GnuTLS dev headers (`libgnutls28-dev`). The fork is a cgo-linked native
       library wrapped by the `haivision/srtgo` Go module.
 
-  > The stock `libsrt`/`libsrt-dev` apt packages are intentionally **not**
-  > used: CERALIVE and stock SRT share the same `libsrt.so.1.5` SONAME, so a
-  > mis-linked binary would silently load whatever system library is present.
-  > The bundle + `$ORIGIN` rpath + embedded-SHA runtime guard remove that risk.
+    > The stock `libsrt`/`libsrt-dev` apt packages are intentionally **not**
+    > used: CERALIVE and stock SRT share the same `libsrt.so.1.5` SONAME, so a
+    > mis-linked binary would silently load whatever system library is present.
+    > The bundle + `$ORIGIN` rpath + embedded-SHA runtime guard remove that risk.
 
 ## Building
 
@@ -165,9 +163,9 @@ make deb-arm64
 The CI `package-repo` job publishes `.deb` builds as a static apt repository
 on GitHub Pages:
 
-| Component | Content | Versioning |
-|---|---|---|
-| `main` | release debs (amd64 + arm64) | release tags (e.g. `1.0.3-1`) |
+| Component | Content                      | Versioning                    |
+| --------- | ---------------------------- | ----------------------------- |
+| `main`    | release debs (amd64 + arm64) | release tags (e.g. `1.0.3-1`) |
 
 The repo is GPG-signed — import the key, then add it with `signed-by`:
 
@@ -263,15 +261,15 @@ The pipeline template (a `gst-launch`-style string, `#` comments allowed —
 they are stripped before `gst_parse_launch`) is validated for the following
 named elements:
 
-| Element name                  | Required                           | Purpose                                                                                                                                                                                                                                                                                                         |
-| :---------------------------- | :--------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Element name                  | Required                           | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| :---------------------------- | :--------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `appsink`                     | **Mandatory** for SRT              | Terminal element the pipeline ends in (`… ! appsink name=appsink`). Go drains it with `gst_app_sink_pull_sample` and sends the bytes over the Go-owned SRT socket (`internal/sinks/srt`, `haivision/srtgo`). Same data path as the original `ctrlirl_coder`/`belacoder`. `sync=true`, `drop=false` and `max-buffers=600` are forced by the contract check. Timestamp synchronization keeps live/VOD playback at real time, independent of video bitrate, audio and TS overhead. |
-| (no `srtsink`)                | n/a                                | SRT is **not** sent by a GStreamer element — the Go process owns the socket.                                                                                                                                                                                                                                    |
-| `venc_bps` **or** `venc_kbps` | **Mandatory** for adaptive bitrate | Video encoder whose `bitrate` property is mutated. The suffix declares units: `_bps` = bits/s, `_kbps` = kbits/s. **`x264enc`'s `bitrate` is kbit/s, so an x264enc pipeline must name it `venc_kbps`.**                                                                                                         |
-| `overlay`                     | Optional                           | `textoverlay` updated with live stats at the configured interval.                                                                                                                                                                                                                                               |
-| `compositor`                  | Optional                           | The multi-layer compositor; scene layers attach to its `sink_%u` pads.                                                                                                                                                                                                                                          |
-| `v_delay` / `a_delay`         | Optional                           | `identity` elements (`signal-handoffs=TRUE`) for A/V sync.                                                                                                                                                                                                                                                      |
-| `ptsfixup`                    | Optional                           | `identity` PTS smoothe (OBS-compat); presence-only, no action.                                                                                                                                                                                                                                                  |
+| (no `srtsink`)                | n/a                                | SRT is **not** sent by a GStreamer element — the Go process owns the socket.                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `venc_bps` **or** `venc_kbps` | **Mandatory** for adaptive bitrate | Video encoder whose `bitrate` property is mutated. The suffix declares units: `_bps` = bits/s, `_kbps` = kbits/s. **`x264enc`'s `bitrate` is kbit/s, so an x264enc pipeline must name it `venc_kbps`.**                                                                                                                                                                                                                                                                         |
+| `overlay`                     | Optional                           | `textoverlay` updated with live stats at the configured interval.                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `compositor`                  | Optional                           | The multi-layer compositor; scene layers attach to its `sink_%u` pads.                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `v_delay` / `a_delay`         | Optional                           | `identity` elements (`signal-handoffs=TRUE`) for A/V sync.                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `ptsfixup`                    | Optional                           | `identity` PTS smoothe (OBS-compat); presence-only, no action.                                                                                                                                                                                                                                                                                                                                                                                                                  |
 
 For audio-only streams or fixed hardware encoders without a named bitrate
 control, pass `--unmanaged-bitrate`. The terminal `appsink` is still required.
