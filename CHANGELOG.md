@@ -1,3 +1,10 @@
+# [2.1.0](https://github.com/majklovec/ctrlirl-coder/compare/v2.0.0...v2.1.0) (2026-12-09)
+
+
+### Features
+
+* **compositor:** gate alsasrc recovery on audio present ([ce0b5bc](https://github.com/majklovec/ctrlirl-coder/commit/ce0b5bc23f4dc158a8570913e5cd37eca9c139b9))
+
 # [2.0.0](https://github.com/majklovec/ctrlirl-coder/compare/v1.8.6...v2.0.0) (2026-12-01)
 
 
