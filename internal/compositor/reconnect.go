@@ -77,6 +77,7 @@ func (s *recovState) onRedown(log *slog.Logger, name string) time.Duration {
 // back off until a restart stays clean for softRedownWindow.
 func (cp *CompositorPipeline) recoverSources(ctx context.Context, log *slog.Logger) {
 	var rc recovState
+	gate := &audioGate{log: log}
 	timer := time.NewTimer(time.Hour)
 	timer.Stop()
 	defer timer.Stop()
@@ -89,10 +90,20 @@ func (cp *CompositorPipeline) recoverSources(ctx context.Context, log *slog.Logg
 				rc.pending = source
 				wait := rc.onRedown(log, source.GetName())
 				timer.Reset(max(0, time.Until(rc.lastAttempt.Add(wait))))
+				if factory := source.GetFactory(); factory != nil &&
+					gate.blocks(factory.GetName(), source.GetName()) {
+					timer.Reset(gate.wait())
+					continue
+				}
 				log.Warn("source: capture failed; restarting pipeline", "element", source.GetName())
 			}
 		case <-timer.C:
 			if rc.pending == nil {
+				continue
+			}
+			factory := rc.pending.GetFactory()
+			if factory != nil && gate.blocks(factory.GetName(), rc.pending.GetName()) {
+				timer.Reset(gate.wait())
 				continue
 			}
 			rc.lastAttempt = time.Now()

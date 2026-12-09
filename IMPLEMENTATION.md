@@ -502,6 +502,17 @@ peer).
     produce decodable HEVC; `CTRLIRL_TEST_V4L2_MPP=1` requires the Rockchip
     `mppjpegdec`/`mpph265enc` pipeline instead of explicitly selected software
     JPEG/HEVC codecs. See `TEST.md` for reproduction and hardware limitations.
+    **HDMI-audio presence gate** (`internal/compositor/hdmiaudio.go`): on RK3588
+    the hdmirx driver exposes `/sys/devices/platform/*hdmirx*/hdmirx/hdmirx/audio_present`,
+    which reads 0 while the HDMI source sends no embedded audio (unplug, format
+    change, silent source). Recovery consults the node before restarting for an
+    `alsasrc` failure: while it reads 0 the pending restart is *held* (polled at
+    500 ms) instead of restarting the graph against a card with nothing to
+    capture, and resumes on the 0 → 1 edge. `v4l2src` failures are never gated
+    (video may outlive audio), and when the node is absent (other SoCs, dev
+    machines) the gate is inactive — recovery behaves exactly as before. This
+    mirrors what belabox's `rk3588-monitor-hdmi-audio` does for Bela, minus the
+    card-id rewriting (ctrlirl pins `hw:CARD=rockchiphdmiin` in the pipeline).
 - **Rockchip target is CERALIVE/gstreamer-rockchip only** (pinned MPP 1.5.0
   + CERALIVE librga). JeffyCN plugins (`rgavideoconvert`, `bps` encoder
   property, DMABuf-only decoders feeding `textoverlay`) are unsupported.
@@ -2217,3 +2228,20 @@ diag` bytes linear through the switch, no stall). The 0.7–1.5 s
   animation) both assert ≥80% of 60fps, no >1 s gap, and <5% dropped motion
   frames. Both pass at 60.2 fps, 0 skipped, 0 repeated (the pre-fix code
   failed the resume case at ~45fps / 75 skips).
+
+- **2026-12-02 (HDMI-audio presence gate for alsasrc recovery):** On the RK3588
+  encoder the source-recovery loop restarted the whole graph for every `alsasrc`
+  bus error, but when the HDMI source is unplugged / switching formats the
+  hdmirx driver drops embedded audio and the driver exposes
+  `/sys/devices/platform/*hdmirx*/hdmirx/audio_present` (1/0). Restarting the
+  graph while it reads 0 can only fail (the PCM card has nothing to capture) —
+  the retries burned the source-recovery backoff on a dead window instead of
+  restarting once the signal returns. `internal/compositor/hdmiaudio.go` adds
+  an `audioGate` consulted by `recoverSources`: alsasrc failures are *held*
+  (polled at 500 ms) while the node reads 0, and the pending NULL → PLAYING
+  restart fires on the 0 → 1 edge. `v4l2src`/`pulsesrc` failures are never
+  gated; a missing node (other SoCs, dev machines, containers) disables the
+  gate entirely and recovery behaves exactly as before. This is the belabox
+  `rk3588-monitor-hdmi-audio` idea (edge-triggered recovery on
+  `audio_present`), minus the card-id rewriting — ctrlirl pins
+  `hw:CARD=rockchiphdmiin` in its pipeline files. See deviation 18.
