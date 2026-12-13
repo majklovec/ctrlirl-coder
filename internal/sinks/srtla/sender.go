@@ -156,7 +156,7 @@ func (s *Sender) Reload(cfg Config) error {
 		return nil
 	}
 	ups := buildUplinks(&norm, s.now)
-	if err := connectUplinks(ups, addrs[0]); err != nil {
+	if err := connectUplinks(ups, addrs[0], s.log); err != nil {
 		return err
 	}
 
@@ -182,9 +182,7 @@ func (s *Sender) Reload(cfg Config) error {
 	s.upMu.Unlock()
 
 	closeUplinks(old)
-	for _, u := range ups {
-		go s.uplinkLoop(u)
-	}
+	s.startUplinkLoops()
 
 	s.log.Info("srtla: sender reloaded", "uplinks", len(norm.UplinkIPs), "mode", norm.Mode)
 	return nil
@@ -229,15 +227,30 @@ func (s *Sender) resolveDestinations(cfg *Config) ([]*net.UDPAddr, error) {
 	return addrs, nil
 }
 
-func connectUplinks(ups []*Uplink, dest *net.UDPAddr) error {
+// connectUplinks binds every uplink's socket and points it at dest. One
+// uplink whose bind fails — a stale source IP, its interface gone (an
+// unplugged modem's `rltun0_*` TUN) — is skipped with an error log instead
+// of killing the whole data path: degraded-but-streaming beats a total
+// outage over one dead leg. It is fatal only when no uplink binds at all
+// (all sockets closed, the joined errors returned). Callers must only start
+// the per-uplink loops for `Conn() != nil` uplinks afterwards.
+func connectUplinks(ups []*Uplink, dest *net.UDPAddr, log *slog.Logger) error {
+	var errs []error
+	bound := 0
 	for _, u := range ups {
 		u.SetDest(dest)
 		if err := u.Connect(); err != nil {
-			closeUplinks(ups)
-			return err
+			log.Error("srtla: uplink unavailable, skipped", "uplink", u.ID, "ip", u.IP, "err", err)
+			errs = append(errs, err)
+			continue
 		}
+		bound++
 	}
-	return nil
+	if bound > 0 {
+		return nil
+	}
+	closeUplinks(ups)
+	return errors.Join(errs...)
 }
 
 func closeUplinks(ups []*Uplink) {
@@ -366,15 +379,24 @@ func (s *Sender) startNow() error {
 	if s.stopped() {
 		return errors.New("srtla: sender is closed")
 	}
-	if err := connectUplinks(s.uplinks, addrs[0]); err != nil {
+	if err := connectUplinks(s.uplinks, addrs[0], s.log); err != nil {
 		return err
 	}
 	s.dests = addrs
 	s.destIdx = 0
+	s.startUplinkLoops()
+	return nil
+}
+
+// startUplinkLoops runs the receiver-feedback loop for every uplink that
+// actually holds a socket (connectUplinks skips dead ones).
+func (s *Sender) startUplinkLoops() {
 	for _, u := range s.uplinks {
+		if u.Conn() == nil {
+			continue
+		}
 		go s.uplinkLoop(u)
 	}
-	return nil
 }
 
 // runErr surfaces a fatal condition that closed s.done.

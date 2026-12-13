@@ -2,6 +2,7 @@ package srtla
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net"
 	"testing"
 	"time"
@@ -125,7 +126,7 @@ func TestDetailedPerUplinkBitrate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	if err := connectUplinks(s.uplinks, rx.LocalAddr().(*net.UDPAddr)); err != nil {
+	if err := connectUplinks(s.uplinks, rx.LocalAddr().(*net.UDPAddr), slog.Default()); err != nil {
 		t.Fatalf("connect: %v", err)
 	}
 	defer closeUplinks(s.uplinks)

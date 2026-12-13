@@ -586,3 +586,60 @@ func TestRegistrationDifferentReplyIP(t *testing.T) {
 		t.Fatalf("isReceiver = true for mismatched port")
 	}
 }
+
+// A dead uplink — its source IP unassigned, e.g. an interface that has
+// vanished — must be skipped, not fatal: the remaining live uplinks keep
+// the stream alive (the stale-WWAN-TUN incident). Only a total bind
+// failure surfaces as an error, and then every socket is closed.
+func TestConnectUplinksSkipsDeadUplink(t *testing.T) {
+	rx, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer rx.Close()
+
+	dead := "192.0.2.1" // TEST-NET-1: assigned to nothing, bind must fail
+	cfg := *testCfg()
+	cfg.UplinkIPs = []string{dead, "127.0.0.1"}
+	s, err := New(&cfg, nil, time.Now)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer closeUplinks(s.uplinks)
+
+	if err := connectUplinks(s.uplinks, rx.LocalAddr().(*net.UDPAddr), slog.Default()); err != nil {
+		t.Fatalf("connectUplinks with one dead uplink: %v", err)
+	}
+	if s.uplinks[0].Conn() != nil {
+		t.Fatal("dead uplink bound a socket")
+	}
+	if s.uplinks[1].Conn() == nil {
+		t.Fatal("live uplink was skipped")
+	}
+	// The live uplink still delivers, and the dead one reports clearly.
+	if err := s.uplinks[1].Send([]byte("live")); err != nil {
+		t.Fatalf("send on live uplink: %v", err)
+	}
+	if err := s.uplinks[0].Send([]byte("dead")); err == nil {
+		t.Fatal("send on dead uplink: want not-connected error")
+	}
+}
+
+func TestConnectUplinksAllDeadFails(t *testing.T) {
+	cfg := *testCfg()
+	cfg.UplinkIPs = []string{"192.0.2.1", "192.0.2.2"}
+	s, err := New(&cfg, nil, time.Now)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	dest := &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 9}
+	if err := connectUplinks(s.uplinks, dest, slog.Default()); err == nil {
+		t.Fatal("connectUplinks with all uplinks dead: want error")
+	}
+	for _, u := range s.uplinks {
+		if u.Conn() != nil {
+			t.Fatalf("uplink %d left open after total bind failure", u.ID)
+		}
+	}
+}
