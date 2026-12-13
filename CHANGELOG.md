@@ -1,3 +1,10 @@
+## [2.1.1](https://github.com/majklovec/ctrlirl-coder/compare/v2.1.0...v2.1.1) (2026-12-13)
+
+
+### Bug Fixes
+
+* **srtla:** skip dead uplinks instead of killing the data path ([e6abf90](https://github.com/majklovec/ctrlirl-coder/commit/e6abf90d5c39d31f10c49f1d53849341433f3ea5))
+
 # [2.1.0](https://github.com/majklovec/ctrlirl-coder/compare/v2.0.0...v2.1.0) (2026-12-09)
 
 
